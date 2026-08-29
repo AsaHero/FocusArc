@@ -1,37 +1,59 @@
 import { useEffect, useMemo, useState } from "react";
 import { DateTime } from "luxon";
-import { AnimatePresence, motion } from "framer-motion";
 import { useStore } from "../store";
-import { api, type DaySummary } from "../api";
 import { humanDuration } from "../format";
+import { TrendChart } from "../components/TrendChart";
+import type { Chronotype, HistoryDay } from "../api";
 import "./shared.css";
 import "./Settings.css";
 import "./History.css";
 
 const WEEKS = 26; // width of the visible heatmap window (~6 months)
 const STEP = 8; // weeks moved per arrow click
+const PAGE = 20; // day-list rows revealed per "show more"
+
+type View = "trend" | "calendar";
 
 export function History() {
-  const { history, loadHistory, setPhase } = useStore();
+  const { history, loadHistory, setPhase, openDay } = useStore();
   const tz = useStore((s) => s.settings?.timezone);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [view, setView] = useState<View>("trend");
+  const [limit, setLimit] = useState(PAGE);
 
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
 
+  const days = history?.days ?? [];
+
   const byDate = useMemo(() => {
     const m = new Map<string, number>();
-    for (const d of history?.days ?? []) m.set(d.date, d.totalMs);
+    for (const d of days) m.set(d.date, d.totalMs);
     return m;
-  }, [history]);
+  }, [days]);
 
   const sessionsByDate = useMemo(() => {
     const m = new Map<string, number>();
-    for (const d of history?.days ?? []) m.set(d.date, d.sessionCount);
+    for (const d of days) m.set(d.date, d.sessionCount);
     return m;
-  }, [history]);
+  }, [days]);
+
+  // ---- rhythm stats (all derived client-side from the full day list) --------
+  const rhythm = useMemo(() => {
+    if (days.length === 0) return null;
+    const totalMs = days.reduce((s, d) => s + d.totalMs, 0);
+    const totalSessions = days.reduce((s, d) => s + d.sessionCount, 0);
+    const last30 = days.slice(-30);
+    const avg30 = last30.reduce((s, d) => s + d.totalMs, 0) / last30.length;
+    const best = days.reduce((a, b) => (b.totalMs > a.totalMs ? b : a));
+    return {
+      avgPerDay: totalMs / days.length,
+      avg30,
+      avgSession: totalSessions > 0 ? totalMs / totalSessions : 0,
+      best,
+    };
+  }, [days]);
 
   // Build a WEEKS-wide grid, columns = weeks (Mon..Sun), ending at the current
   // window. Account timezone keeps "today" and future-masking aligned with the
@@ -70,7 +92,23 @@ export function History() {
     return "l4";
   };
 
-  const recent = (history?.days ?? []).slice(-14).reverse();
+  // ---- month-grouped, paginated day list -----------------------------------
+  const groups = useMemo(() => {
+    const ordered = [...days].reverse().slice(0, limit);
+    const out: { key: string; label: string; totalMs: number; days: HistoryDay[] }[] = [];
+    for (const d of ordered) {
+      const key = d.date.slice(0, 7);
+      if (out.length === 0 || out[out.length - 1].key !== key) {
+        out.push({ key, label: DateTime.fromISO(d.date).toFormat("LLLL yyyy"), totalMs: 0, days: [] });
+      }
+      const g = out[out.length - 1];
+      g.days.push(d);
+      g.totalMs += d.totalMs;
+    }
+    return out;
+  }, [days, limit]);
+
+  const hasMore = days.length > limit;
 
   return (
     <div className="screen history-screen">
@@ -89,248 +127,174 @@ export function History() {
           <Stat label="Total focused" value={humanDuration(history?.totalMs ?? 0)} />
         </div>
 
-        <div className="hist-card">
-          <div className="hist-card-head">
-            <span className="hist-range mono">{rangeLabel}</span>
-            <div className="hist-nav">
-              <button
-                className="hist-arrow"
-                onClick={() => setWeekOffset((o) => o + 1)}
-                aria-label="Earlier weeks"
-              >
-                ←
-              </button>
-              <button
-                className="hist-arrow"
-                onClick={() => setWeekOffset((o) => Math.max(0, o - 1))}
-                disabled={weekOffset === 0}
-                aria-label="Later weeks"
-              >
-                →
-              </button>
+        {rhythm && (
+          <>
+            <div className="hist-stats hist-stats-rhythm">
+              <Stat
+                label="Avg / day"
+                value={humanDuration(rhythm.avgPerDay)}
+                sub={`30d ${humanDuration(rhythm.avg30)}`}
+              />
+              <Stat label="Avg session" value={humanDuration(rhythm.avgSession)} />
+              <Stat
+                label="Best day"
+                value={humanDuration(rhythm.best.totalMs)}
+                sub={DateTime.fromISO(rhythm.best.date).toFormat("LLL d")}
+              />
             </div>
-          </div>
+            {history?.chronotype && (
+              <p className="hist-rhythm-line">{chronotypeSentence(history.chronotype)}</p>
+            )}
+          </>
+        )}
 
-          <div className="hist-grid">
-            <div className="hist-weekdays">
-              {["Mon", "", "Wed", "", "Fri", "", ""].map((d, i) => (
-                <span key={i} className="hist-weekday">
-                  {d}
-                </span>
-              ))}
+        <div className="hist-toggle" role="tablist">
+          <button
+            role="tab"
+            aria-selected={view === "trend"}
+            className={view === "trend" ? "hist-toggle-btn is-on" : "hist-toggle-btn"}
+            onClick={() => setView("trend")}
+          >
+            Trend
+          </button>
+          <button
+            role="tab"
+            aria-selected={view === "calendar"}
+            className={view === "calendar" ? "hist-toggle-btn is-on" : "hist-toggle-btn"}
+            onClick={() => setView("calendar")}
+          >
+            Calendar
+          </button>
+        </div>
+
+        {view === "trend" ? (
+          <div className="hist-card">
+            {days.length === 0 ? (
+              <p className="subtle">Not enough history yet.</p>
+            ) : (
+              <TrendChart days={days} tz={tz ?? ""} />
+            )}
+          </div>
+        ) : (
+          <div className="hist-card">
+            <div className="hist-card-head">
+              <span className="hist-range mono">{rangeLabel}</span>
+              <div className="hist-nav">
+                <button
+                  className="hist-arrow"
+                  onClick={() => setWeekOffset((o) => o + 1)}
+                  aria-label="Earlier weeks"
+                >
+                  ←
+                </button>
+                <button
+                  className="hist-arrow"
+                  onClick={() => setWeekOffset((o) => Math.max(0, o - 1))}
+                  disabled={weekOffset === 0}
+                  aria-label="Later weeks"
+                >
+                  →
+                </button>
+              </div>
             </div>
-            <div className="hist-grid-main">
-              <div className="hist-months">
-                {monthLabels.map((m, i) => (
-                  <span key={i} className="hist-month">
-                    {m}
+
+            <div className="hist-grid">
+              <div className="hist-weekdays">
+                {["Mon", "", "Wed", "", "Fri", "", ""].map((d, i) => (
+                  <span key={i} className="hist-weekday">
+                    {d}
                   </span>
                 ))}
               </div>
-              <div className="hist-heatmap">
-                {columns.map((col, i) => (
-                  <div className="hist-col" key={i}>
-                    {col.map((cell) => (
-                      <button
-                        key={cell.date}
-                        className={`hist-cell hist-${level(cell.ms)}${
-                          cell.ms >= 0 ? " hist-clickable" : ""
-                        }`}
-                        disabled={cell.ms < 0}
-                        onClick={() => setSelected(cell.date)}
-                        title={cell.ms >= 0 ? `${cell.date} · ${humanDuration(cell.ms)}` : ""}
-                      />
-                    ))}
-                  </div>
-                ))}
+              <div className="hist-grid-main">
+                <div className="hist-months">
+                  {monthLabels.map((m, i) => (
+                    <span key={i} className="hist-month">
+                      {m}
+                    </span>
+                  ))}
+                </div>
+                <div className="hist-heatmap">
+                  {columns.map((col, i) => (
+                    <div className="hist-col" key={i}>
+                      {col.map((cell) => (
+                        <button
+                          key={cell.date}
+                          className={`hist-cell hist-${level(cell.ms)}${
+                            cell.ms >= 0 ? " hist-clickable" : ""
+                          }`}
+                          disabled={cell.ms < 0}
+                          onClick={() => openDay(cell.date)}
+                          title={cell.ms >= 0 ? `${cell.date} · ${humanDuration(cell.ms)}` : ""}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="hist-legend">
-            <span className="subtle">less</span>
-            <div className="hist-cell hist-l0" />
-            <div className="hist-cell hist-l1" />
-            <div className="hist-cell hist-l2" />
-            <div className="hist-cell hist-l3" />
-            <div className="hist-cell hist-l4" />
-            <span className="subtle">more</span>
+            <div className="hist-legend">
+              <span className="subtle">less</span>
+              <div className="hist-cell hist-l0" />
+              <div className="hist-cell hist-l1" />
+              <div className="hist-cell hist-l2" />
+              <div className="hist-cell hist-l3" />
+              <div className="hist-cell hist-l4" />
+              <span className="subtle">more</span>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="hist-list">
-          <span className="eyebrow hist-list-title">Recent days</span>
-          {recent.map((d) => (
-            <button className="hist-row" key={d.date} onClick={() => setSelected(d.date)}>
-              <span className="mono">{DateTime.fromISO(d.date).toFormat("ccc, LLL d")}</span>
-              <span className="hist-row-right">
-                <span className="subtle">
-                  {sessionsByDate.get(d.date) ?? 0} session
-                  {(sessionsByDate.get(d.date) ?? 0) === 1 ? "" : "s"}
-                </span>
-                <span className="mono accent">{humanDuration(d.totalMs)}</span>
-              </span>
-            </button>
+          {groups.map((g) => (
+            <div className="hist-month-group" key={g.key}>
+              <div className="hist-month-head">
+                <span className="eyebrow">{g.label}</span>
+                <span className="mono subtle">{humanDuration(g.totalMs)}</span>
+              </div>
+              {g.days.map((d) => (
+                <button className="hist-row" key={d.date} onClick={() => openDay(d.date)}>
+                  <span className="mono">{DateTime.fromISO(d.date).toFormat("ccc, LLL d")}</span>
+                  <span className="hist-row-right">
+                    <span className="subtle">
+                      {sessionsByDate.get(d.date) ?? 0} session
+                      {(sessionsByDate.get(d.date) ?? 0) === 1 ? "" : "s"}
+                    </span>
+                    <span className="mono accent">{humanDuration(d.totalMs)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
           ))}
-          {recent.length === 0 && (
+          {groups.length === 0 && (
             <p className="subtle">No focus days yet. Start a session to begin your streak.</p>
+          )}
+          {hasMore && (
+            <button className="hist-more" onClick={() => setLimit((n) => n + PAGE)}>
+              Show more
+            </button>
           )}
         </div>
       </div>
-
-      <AnimatePresence>
-        {selected && <DayPanel date={selected} onClose={() => setSelected(null)} />}
-      </AnimatePresence>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function chronotypeSentence(c: Chronotype): string {
+  const fmt = (m: number) => {
+    const t = ((Math.round(m) % 1440) + 1440) % 1440;
+    return DateTime.fromObject({ hour: Math.floor(t / 60), minute: t % 60 }).toFormat("HH:mm");
+  };
+  return `You usually focus ${fmt(c.startMin)}–${fmt(c.endMin)}, peak around ${fmt(c.peakMin)}.`;
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="hist-stat">
       <span className="hist-stat-value mono">{value}</span>
       <span className="hist-stat-label">{label}</span>
-    </div>
-  );
-}
-
-/** "HH:mm" → minutes past midnight, or null if unparseable. */
-function toMinutes(hm: string | null): number | null {
-  if (!hm) return null;
-  const [h, m] = hm.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return null;
-  return h * 60 + m;
-}
-
-function DayPanel({ date, onClose }: { date: string; onClose: () => void }) {
-  const [day, setDay] = useState<DaySummary | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    api
-      .historyDay(date)
-      .then(({ day }) => alive && setDay(day))
-      .catch(() => alive && setDay(null))
-      .finally(() => alive && setLoading(false));
-    return () => {
-      alive = false;
-    };
-  }, [date]);
-
-  const sessions = day?.sessions ?? [];
-  const title = DateTime.fromISO(date).toFormat("cccc, LLL d");
-
-  // Day stats.
-  const totalMs = sessions.reduce((s, x) => s + x.durationMs, 0);
-  const longestMs = sessions.reduce((m, x) => Math.max(m, x.durationMs), 0);
-  const firstStart = sessions[0]?.start ?? null;
-  const lastEnd = sessions[sessions.length - 1]?.end ?? null;
-
-  // Timeline range: pad to whole hours around the first start and last end.
-  const spans = sessions.map((s) => {
-    const from = toMinutes(s.start);
-    const to = toMinutes(s.end) ?? (from != null ? from + s.durationMs / 60000 : null);
-    return from != null && to != null ? { from, to, durationMs: s.durationMs } : null;
-  });
-  const valid = spans.filter((s): s is NonNullable<typeof s> => s != null);
-  const rangeStart = valid.length ? Math.floor(Math.min(...valid.map((s) => s.from)) / 60) * 60 : 0;
-  const rangeEnd = valid.length ? Math.ceil(Math.max(...valid.map((s) => s.to)) / 60) * 60 : 60;
-  const span = Math.max(1, rangeEnd - rangeStart);
-
-  const ticks: number[] = [];
-  const tickStep = span > 6 * 60 ? 120 : 60;
-  for (let t = rangeStart; t <= rangeEnd; t += tickStep) ticks.push(t);
-
-  return (
-    <motion.div
-      className="hist-overlay"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.18 }}
-      onClick={onClose}
-    >
-      <motion.div
-        className="hist-panel"
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 12 }}
-        transition={{ duration: 0.2, ease: [0.2, 0.7, 0.2, 1] }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="hist-panel-head">
-          <span className="hist-panel-title">{title}</span>
-          <button className="hist-panel-close" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-
-        {loading ? (
-          <p className="subtle">Loading…</p>
-        ) : sessions.length === 0 ? (
-          <p className="subtle">No focus sessions this day.</p>
-        ) : (
-          <>
-            <div className="hist-day-stats">
-              <DayStat label="Focused" value={humanDuration(totalMs)} />
-              <DayStat label="Sessions" value={String(sessions.length)} />
-              <DayStat label="Longest" value={humanDuration(longestMs)} />
-              <DayStat label="Span" value={firstStart && lastEnd ? `${firstStart}–${lastEnd}` : "—"} />
-            </div>
-
-            {valid.length > 0 && (
-              <div className="hist-timeline">
-                <div className="hist-track">
-                  {valid.map((s, i) => (
-                    <div
-                      key={i}
-                      className="hist-block"
-                      style={{
-                        left: `${((s.from - rangeStart) / span) * 100}%`,
-                        width: `${Math.max(1.5, ((s.to - s.from) / span) * 100)}%`,
-                      }}
-                      title={humanDuration(s.durationMs)}
-                    />
-                  ))}
-                </div>
-                <div className="hist-ticks">
-                  {ticks.map((t) => (
-                    <span
-                      key={t}
-                      className="hist-tick"
-                      style={{ left: `${((t - rangeStart) / span) * 100}%` }}
-                    >
-                      {String(Math.floor(t / 60)).padStart(2, "0")}:00
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="hist-sessions">
-              {sessions.map((s) => (
-                <div className="hist-session" key={s.id}>
-                  <span className="mono">
-                    {s.start} → {s.end ?? "…"}
-                  </span>
-                  <span className="mono accent">{humanDuration(s.durationMs)}</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </motion.div>
-    </motion.div>
-  );
-}
-
-function DayStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="hist-day-stat">
-      <span className="hist-day-stat-value mono">{value}</span>
-      <span className="hist-day-stat-label">{label}</span>
+      {sub && <span className="hist-stat-sub mono">{sub}</span>}
     </div>
   );
 }

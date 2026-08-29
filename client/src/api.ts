@@ -1,15 +1,58 @@
+export interface SpanView {
+  startTs: number;
+  endTs: number | null;
+  approx: boolean;
+}
+
 export interface SessionView {
   id: number;
   start: string;
   end: string | null;
+  startTs: number;
+  endTs: number | null;
   durationMs: number;
   state: "running" | "paused" | "done";
+  spans: SpanView[];
+}
+
+export interface SessionPatch {
+  startTs?: number;
+  endTs?: number;
+  accumulatedMs?: number;
 }
 
 export interface DaySummary {
   date: string;
   sessions: SessionView[];
   totalMs: number;
+  streak: number;
+}
+
+export interface DayStats {
+  focusedMs: number;
+  spanMs: number;
+  activeRatio: number;
+  sessionCount: number;
+  pauseCount: number;
+  longestFocusMs: number;
+  longestPauseMs: number;
+  firstStartTs: number | null;
+  lastEndTs: number | null;
+  centerOfMassTs: number | null;
+}
+
+export interface DayCompare {
+  avgFocusedMs: number;
+  deltaMs: number;
+  sampleDays: number;
+}
+
+export interface DayDetail {
+  date: string;
+  neighbors: { prev: string | null; next: string | null };
+  sessions: SessionView[];
+  stats: DayStats;
+  compare: DayCompare | null;
   streak: number;
 }
 
@@ -47,11 +90,19 @@ export interface HistoryDay {
   sessionCount: number;
 }
 
+export interface Chronotype {
+  startMin: number; // minutes from local midnight — typical focus-window start
+  endMin: number; // typical window end; endMin < startMin means it wraps past midnight
+  peakMin: number; // minute-of-day carrying the most focus
+  sampleDays: number;
+}
+
 export interface History {
   days: HistoryDay[];
   currentStreak: number;
   longestStreak: number;
   totalMs: number;
+  chronotype: Chronotype | null;
 }
 
 // ---- token storage (localStorage) -----------------------------------------
@@ -194,9 +245,17 @@ export const api = {
       body: JSON.stringify({ id }),
     }),
 
+  editSession: (id: number, patch: SessionPatch) =>
+    req<{ day: DayDetail }>(`/sessions/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteSession: (id: number) =>
+    req<{ day: DayDetail }>(`/sessions/${id}`, { method: "DELETE" }),
+
   today: () => req<{ today: DaySummary }>("/today"),
   history: () => req<{ history: History }>("/history"),
-  historyDay: (date: string) => req<{ day: DaySummary }>(`/history/day/${date}`),
+  day: (date: string) => req<{ day: DayDetail }>(`/day/${date}`),
 
   endDay: () =>
     req<{ today: DaySummary; reportSent: boolean; reportError?: string }>("/day/end", {

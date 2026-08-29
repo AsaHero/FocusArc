@@ -12,6 +12,7 @@ import { SessionEnd } from "./screens/SessionEnd";
 import { Settings } from "./screens/Settings";
 import { Account } from "./screens/Account";
 import { History } from "./screens/History";
+import { Day } from "./screens/Day";
 
 // Returning users (we have a cached session) get a brief splash; first-ever
 // boots get the full branded dwell.
@@ -26,6 +27,7 @@ const SCREENS: Record<Phase, () => JSX.Element> = {
   settings: Settings,
   account: Account,
   history: History,
+  day: Day,
 };
 
 export default function App() {
@@ -60,7 +62,10 @@ export default function App() {
       if (!s.authed) return;
 
       if (e.key === "Escape") {
-        if (s.phase === "settings" || s.phase === "account" || s.phase === "history") {
+        if (s.phase === "day") {
+          e.preventDefault();
+          s.setPhase("history");
+        } else if (s.phase === "settings" || s.phase === "account" || s.phase === "history") {
           e.preventDefault();
           s.setPhase("timer");
         }

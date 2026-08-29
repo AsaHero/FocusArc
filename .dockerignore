@@ -5,6 +5,8 @@
 server/focusarc.db
 server/focusarc.db-*
 *.sqlite
+.backup
+docs
 .git
 .gitignore
 .claude

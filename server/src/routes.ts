@@ -28,8 +28,12 @@ import {
   pauseSession,
   resumeSession,
   stopSession,
+  getSession,
   getActiveSession,
+  updateSession,
+  deleteSession,
   daySummary,
+  dayDetail,
   history,
   elapsedMs,
   maybeAutoCloseFocusDay,
@@ -211,6 +215,44 @@ router.post("/sessions/stop", (req: AuthedRequest, res) => {
   broadcastState(req.userId!);
 });
 
+/** Hand-fix a completed session from the Day page. */
+router.patch("/sessions/:id", (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const body = req.body ?? {};
+  const num = (v: unknown) => (v === undefined || v === null ? undefined : Number(v));
+  const r = updateSession(req.userId!, id, {
+    startTs: num(body.startTs),
+    endTs: num(body.endTs),
+    accumulatedMs: num(body.accumulatedMs),
+  });
+  if (!r.ok) {
+    const status = r.error === "not_found" ? 404 : r.error === "not_done" ? 409 : 400;
+    const error =
+      r.error === "not_found"
+        ? "Session not found"
+        : r.error === "not_done"
+          ? "Stop the session before editing it"
+          : "Invalid session times";
+    return res.status(status).json({ error });
+  }
+  res.json({ day: dayDetail(getUser(req.userId!)!, r.session.local_date) });
+  broadcastState(req.userId!);
+});
+
+/** Delete a completed session from the Day page. */
+router.delete("/sessions/:id", (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const s = getSession(req.userId!, id);
+  if (!s) return res.status(404).json({ error: "Session not found" });
+  if (s.state !== "done") {
+    return res.status(409).json({ error: "Stop the session before deleting it" });
+  }
+  const date = s.local_date;
+  deleteSession(req.userId!, id);
+  res.json({ day: dayDetail(getUser(req.userId!)!, date) });
+  broadcastState(req.userId!);
+});
+
 router.get("/today", (req: AuthedRequest, res) => {
   res.json({ today: daySummary(getUser(req.userId!)!) });
 });
@@ -219,13 +261,13 @@ router.get("/history", (req: AuthedRequest, res) => {
   res.json({ history: history(getUser(req.userId!)!) });
 });
 
-/** Sessions for a single past focus day (for the history drill-down). */
-router.get("/history/day/:date", (req: AuthedRequest, res) => {
+/** Everything the Day page renders for one focus day. */
+router.get("/day/:date", (req: AuthedRequest, res) => {
   const date = String(req.params.date);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return res.status(400).json({ error: "Bad date" });
   }
-  res.json({ day: daySummary(getUser(req.userId!)!, date) });
+  res.json({ day: dayDetail(getUser(req.userId!)!, date) });
 });
 
 /** Manually send the report for the current focus day. */

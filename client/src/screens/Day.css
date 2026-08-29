@@ -1,0 +1,236 @@
+.day-screen {
+  justify-content: flex-start;
+  padding-top: max(28px, env(safe-area-inset-top));
+  overflow-y: auto;
+}
+
+.day-stack {
+  width: 100%;
+  max-width: 620px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 48px;
+}
+
+.day-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.day-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.day-nav {
+  display: flex;
+  gap: 6px;
+}
+
+.day-navbtn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.day-navbtn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.day-navbtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.day-datepick {
+  height: 34px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color-scheme: dark;
+  transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.day-datepick:hover,
+.day-datepick:focus {
+  color: var(--text);
+  border-color: var(--muted);
+  outline: none;
+}
+
+/* ---- stat grid --------------------------------------------------------- */
+.day-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .day-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.day-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 12px 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.day-tile-primary {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.day-tile-value {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-tile-label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ---- sessions --------------------------------------------------------- */
+.day-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.day-session {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.day-session-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.day-session-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.day-session-caret {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.day-session-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 13px 13px;
+}
+
+.day-spanlist {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.day-span-est {
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.day-session-actions,
+.day-edit-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.day-btn {
+  font-size: 11px;
+  padding: 4px 10px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  transition: color 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.day-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.day-btn:disabled {
+  opacity: 0.5;
+}
+
+.day-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.day-edit label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.day-edit input {
+  flex: 1;
+  max-width: 210px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.day-err {
+  font-size: 11px;
+  color: #d9695a;
+}

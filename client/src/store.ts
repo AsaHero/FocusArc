@@ -19,7 +19,8 @@ export type Phase =
   | "sessionEnd"
   | "settings"
   | "account"
-  | "history";
+  | "history"
+  | "day";
 
 interface GreetingPayload {
   text: string;
@@ -41,12 +42,15 @@ interface AppState {
   greeting: GreetingPayload | null;
   lastSessionMs: number | null;
   history: History | null;
+  /** Focus-day label the Day page is showing, set by openDay(). */
+  dayDate: string | null;
   cache: CacheShape | null;
 
   boot: () => Promise<void>;
   connectEvents: () => void;
   disconnectEvents: () => void;
   setPhase: (p: Phase) => void;
+  openDay: (date: string) => void;
   login: (name: string, password: string) => Promise<void>;
   register: (name: string, password: string, timezone: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -157,6 +161,7 @@ export const useStore = create<AppState>((set, get) => ({
   greeting: null,
   lastSessionMs: null,
   history: null,
+  dayDate: null,
   cache: readCache(),
 
   boot: async () => {
@@ -197,6 +202,8 @@ export const useStore = create<AppState>((set, get) => ({
   disconnectEvents: () => closeEventStream(),
 
   setPhase: (phase) => set({ phase }),
+
+  openDay: (date) => set({ dayDate: date, phase: "day" }),
 
   login: async (name, password) => {
     const r = await api.login(name, password);
