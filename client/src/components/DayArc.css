@@ -81,6 +81,25 @@
   fill: var(--muted);
 }
 
+/* carried over from the timer into the end-of-day morph */
+.dayarc-now.is-running {
+  fill: var(--text);
+}
+
+.dayarc-now.is-paused {
+  fill: var(--amber);
+}
+
+.dayarc-reveal .dayarc-block.is-current {
+  fill: var(--arc-hi);
+  filter: drop-shadow(0 0 5px rgba(233, 196, 96, 0.65));
+}
+
+/* While the arc bends, geometry changes every frame: no CSS easing on top. */
+.dayarc.is-bending .dayarc-block {
+  transition: fill 0.3s var(--ease);
+}
+
 .dayarc-live.is-running .dayarc-now {
   fill: var(--text);
   animation: dayarc-pulse 2.6s var(--ease) infinite;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DateTime } from "luxon";
 import { motion } from "framer-motion";
 import { Button } from "../components/Button";
@@ -14,24 +14,60 @@ import "./DayEnd.css";
  * back with the data untouched. Once closed, the same screen shows the result.
  * It is also the question asked on entry about a day left paused overnight.
  */
+/** In a morph, when the heading, facts and buttons have arrived (see DayEnd.css). */
+const MORPH_UI_AT_MS = 1150;
+
 export function DayEnd() {
-  const dayEnd = useStore((s) => s.dayEnd);
+  // While this screen is on its way out the store has already let go of the
+  // day; keep showing the last one so the arc does not vanish mid-transition.
+  const liveDayEnd = useStore((s) => s.dayEnd);
+  const lastDayEnd = useRef(liveDayEnd);
+  if (liveDayEnd) lastDayEnd.current = liveDayEnd;
+  const dayEnd = liveDayEnd ?? lastDayEnd.current;
   const tz = useStore((s) => s.settings?.timezone) ?? "local";
   const telegram = useStore((s) => s.settings?.telegramConfigured) ?? false;
   const closeDay = useStore((s) => s.closeDay);
   const keepWorking = useStore((s) => s.keepWorking);
+  const leaveDayEnd = useStore((s) => s.leaveDayEnd);
   const finishDayEnd = useStore((s) => s.finishDayEnd);
   const setPhase = useStore((s) => s.setPhase);
 
   // Nothing to show (e.g. state lost) — the timer is the safe place to be.
   useEffect(() => {
-    if (!dayEnd) setPhase("timer");
+    if (!dayEnd && useStore.getState().phase === "dayEnd") setPhase("timer");
   }, [dayEnd, setPhase]);
   const shown = dayEnd?.day;
   const spans = useMemo(() => (shown?.sessions ?? []).flatMap((s) => s.spans), [shown]);
+
+  // Opened from the timer with its arc handed over: that arc bends into the
+  // day arc here, and everything else arrives once it has. Until the buttons
+  // are on screen they do nothing — a second click meant for "End day" must
+  // not land on "Close day".
+  const from = dayEnd?.from ?? null;
+  const [settled, setSettled] = useState(from == null);
+  useEffect(() => {
+    if (from == null) return;
+    const id = setTimeout(() => setSettled(true), MORPH_UI_AT_MS);
+    return () => clearTimeout(id);
+    // Once per mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const morph = useMemo(
+    () =>
+      from
+        ? {
+            from,
+            running: from.running,
+            leaving: dayEnd?.leaving ?? false,
+            onLeft: () => void keepWorking(),
+          }
+        : undefined,
+    [from, dayEnd?.leaving, keepWorking]
+  );
+
   if (!dayEnd) return <div className="screen dayend-screen" />;
 
-  const { day, kind, unclosed, closing, error, result } = dayEnd;
+  const { day, kind, unclosed, closing, error, result, leaving } = dayEnd;
   const date = DateTime.fromISO(day.date);
 
   // The streak this day earns once closed. Before closing the server does not
@@ -44,8 +80,9 @@ export function DayEnd() {
   return (
     <div className="screen dayend-screen">
       <motion.div
-        className="dayend-stack"
-        initial={{ opacity: 0, y: 12 }}
+        className={`dayend-stack${from ? " is-morph" : ""}${leaving ? " is-leaving" : ""}`}
+        // Handed over from the timer: nothing here may move, the arc is in mid-bend.
+        initial={from ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: "easeOut" }}
       >
@@ -71,7 +108,14 @@ export function DayEnd() {
           )}
         </div>
 
-        <DayArc spans={spans} tz={tz} date={day.date} mode="reveal" now={dayEnd.at} />
+        <DayArc
+          spans={spans}
+          tz={tz}
+          date={day.date}
+          mode="reveal"
+          now={dayEnd.at}
+          morph={morph}
+        />
 
         {streak > 0 && (
           <div className="dayend-streak mono">
@@ -106,10 +150,18 @@ export function DayEnd() {
               </p>
             )}
             <div className="row dayend-actions">
-              <Button variant="ghost" onClick={() => void keepWorking()} disabled={closing}>
+              <Button
+                variant="ghost"
+                onClick={() => (kind === "unclosed" ? void keepWorking() : leaveDayEnd())}
+                disabled={closing || !settled || leaving}
+              >
                 {kind === "unclosed" ? "Continue this day" : "Still working"}
               </Button>
-              <Button variant="solid" onClick={() => void closeDay()} disabled={closing}>
+              <Button
+                variant="solid"
+                onClick={() => void closeDay()}
+                disabled={closing || !settled || leaving}
+              >
                 {closeLabel}
               </Button>
             </div>

@@ -51,6 +51,10 @@ const ExitFsIcon = () => (
 
 const Kbd = ({ children }: { children: ReactNode }) => <kbd className="kbd">{children}</kbd>;
 
+// The line on show survives a trip to another screen and back: coming back
+// from the end-of-day preview must find the clock and the arc where they were.
+let shownQuote: string | null = null;
+
 export function Timer() {
   const { active, today, anchorAt, lastClosed, start, pause, resume, openDayEnd, setPhase } =
     useStore();
@@ -66,7 +70,10 @@ export function Timer() {
 
   // Motivational line: a fresh quote each time the clock is started, and an
   // automatic rotation once an hour otherwise.
-  const [quote, setQuote] = useState(() => randomQuote());
+  const [quote, setQuote] = useState(() => shownQuote ?? randomQuote());
+  useEffect(() => {
+    shownQuote = quote;
+  }, [quote]);
 
   useEffect(() => {
     const id = setInterval(() => setQuote((q) => randomQuote(q)), 60 * 60 * 1000);
@@ -101,8 +108,23 @@ export function Timer() {
       ? "closed"
       : "idle";
 
+  // End day hands the arc over: where it is on screen and whether its last
+  // block stands, so the end-of-day arc can start as this one and bend. With
+  // reduced motion (or no arc) the end-of-day screen simply appears.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const endDay = () => {
+    const svg = stageRef.current?.querySelector(".dayarc-svg");
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!svg || still) return openDayEnd();
+    const r = svg.getBoundingClientRect();
+    openDayEnd({ left: r.left, top: r.top, width: r.width, running: !!running });
+  };
+  // Once handed over, this screen is only fading out underneath: its own arc
+  // must not show through the one that is bending.
+  const handedOver = useStore((s) => s.phase === "dayEnd" && s.morph);
+
   return (
-    <div className={`screen timer-screen${running ? " ambient" : ""}`}>
+    <div className={`screen timer-screen${running ? " ambient" : ""}${handedOver ? " is-leaving" : ""}`}>
       <header className="timer-header">
         <div className="timer-brand">
           <Logo size={22} />
@@ -128,7 +150,7 @@ export function Timer() {
 
       <p className="timer-quote">“{quote}”</p>
 
-      <div className="timer-stage">
+      <div className="timer-stage" ref={stageRef}>
         <FlipClock h={h} m={m} s={s} />
         {arcDay && (
           <DayArc
@@ -161,7 +183,7 @@ export function Timer() {
           </Button>
         )}
         {canEndDay && (
-          <Button variant="ghost" onClick={openDayEnd}>
+          <Button variant="ghost" onClick={endDay}>
             <EndDayIcon /> End day
           </Button>
         )}

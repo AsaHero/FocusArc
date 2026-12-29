@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, type Variants } from "framer-motion";
 import { useStore, type Phase } from "./store";
 import { useDocumentTitle } from "./useDocumentTitle";
 import { toggleFullscreen } from "./fullscreen";
@@ -76,7 +76,7 @@ export default function App() {
         ) {
           // Esc on the end-of-day preview = "Still working".
           e.preventDefault();
-          void s.keepWorking();
+          s.leaveDayEnd();
         }
         return;
       }
@@ -100,16 +100,20 @@ export default function App() {
   }, []);
 
   const Screen = SCREENS[phase];
+  // Timer ⇄ end of day can be one continuous move — the timer's arc bends into
+  // the day arc. Then the two screens overlap instead of taking turns.
+  const morph = useStore((s) => s.morph);
 
   return (
     <div className="app">
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode={morph ? "sync" : "wait"} custom={morph}>
         <motion.div
           key={phase}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
+          custom={morph}
+          variants={screenVariants(phase)}
+          initial="initial"
+          animate="animate"
+          exit="exit"
           style={{ position: "absolute", inset: 0 }}
         >
           <Screen />
@@ -117,4 +121,32 @@ export default function App() {
       </AnimatePresence>
     </div>
   );
+}
+
+const SLIDE = { duration: 0.2, ease: "easeOut" } as const;
+
+/**
+ * How a screen arrives and leaves. Ordinarily: a short fade with a nudge. In a
+ * morph (`custom` = true) nothing may shift, because the arc is being handed
+ * over in place:
+ *  - the end-of-day screen is there at once and choreographs itself; on the way
+ *    back it holds its (by then bare) arc until the timer has faded in under it;
+ *  - the timer just fades.
+ */
+function screenVariants(phase: Phase): Variants {
+  return {
+    initial: (morph: boolean) =>
+      morph ? { opacity: phase === "dayEnd" ? 1 : 0, y: 0 } : { opacity: 0, y: 8 },
+    animate: (morph: boolean) => ({
+      opacity: 1,
+      y: 0,
+      transition: morph ? { duration: 0.25, ease: "easeOut" } : SLIDE,
+    }),
+    exit: (morph: boolean) =>
+      morph
+        ? phase === "dayEnd"
+          ? { opacity: 0, transition: { duration: 0.12, delay: 0.25 } }
+          : { opacity: 0, transition: { duration: 0.3, ease: "easeOut" } }
+        : { opacity: 0, y: -8, transition: SLIDE },
+  };
 }

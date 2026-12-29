@@ -59,6 +59,11 @@
   align-items: center;
 }
 
+/* handed over to the end-of-day screen, which is drawing this arc now */
+.timer-screen.is-leaving .timer-stage .dayarc {
+  visibility: hidden;
+}
+
 /* the day's arc, where the pulse line used to be */
 .timer-stage .dayarc {
   margin-top: 12px;

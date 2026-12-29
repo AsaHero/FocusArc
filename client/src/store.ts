@@ -29,6 +29,15 @@ interface GreetingPayload {
   date: string;
 }
 
+/** The timer's arc at the moment it is handed over to the end-of-day screen. */
+export interface ArcHandoff {
+  left: number;
+  top: number;
+  width: number;
+  /** The timer was running, so the block in progress stands. */
+  running: boolean;
+}
+
 /** The end-of-day screen: a preview before closing, then the result after. */
 export interface DayEndState {
   /** "preview" — End day was pressed; "unclosed" — a day left paused overnight, asked on entry. */
@@ -38,6 +47,14 @@ export interface DayEndState {
   /** The day as it stood at `at`; replaced by the final day once it is closed. */
   day: DaySummary;
   unclosed: UnclosedDay | null;
+  /**
+   * Where the timer's arc was on screen when End day was pressed (viewport px),
+   * and whether its last block was standing. With it the end-of-day arc starts
+   * as that very arc and bends into the day arc; without it, it simply appears.
+   */
+  from: ArcHandoff | null;
+  /** "Still working" was chosen: the arc is bending back before the timer returns. */
+  leaving: boolean;
   closing: boolean;
   /** Closing failed (network, server) — nothing was closed. */
   error: string | null;
@@ -57,6 +74,11 @@ interface AppState {
   /** client timestamp (ms) when `active.elapsedMs` was measured, for live ticking */
   anchorAt: number;
   greeting: GreetingPayload | null;
+  /**
+   * The phase change now under way is the timer's arc turning into the day arc
+   * (or back): the two screens overlap instead of one fading out first.
+   */
+  morph: boolean;
   dayEnd: DayEndState | null;
   /** The day closed in this sitting — the timer keeps its arc until the next start. */
   lastClosed: DaySummary | null;
@@ -78,7 +100,9 @@ interface AppState {
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   /** End day: open the preview. Changes nothing until closeDay(). */
-  openDayEnd: () => void;
+  openDayEnd: (from?: ArcHandoff | null) => void;
+  /** "Still working" / Esc on the preview: bend the arc back first if it was bent in. */
+  leaveDayEnd: () => void;
   /** Confirm on the end-of-day screen: close the day and send the report. */
   closeDay: () => Promise<void>;
   /** Back out of the end-of-day screen: "Still working" / "Continue this day". */
@@ -195,6 +219,7 @@ export const useStore = create<AppState>((set, get) => ({
   active: null,
   anchorAt: Date.now(),
   greeting: null,
+  morph: false,
   dayEnd: null,
   lastClosed: null,
   history: null,
@@ -235,6 +260,8 @@ export const useStore = create<AppState>((set, get) => ({
               at: Date.now(),
               day: b.today,
               unclosed: b.unclosedDay,
+              from: null,
+              leaving: false,
               closing: false,
               error: null,
               result: null,
@@ -253,7 +280,7 @@ export const useStore = create<AppState>((set, get) => ({
   connectEvents: () => openEventStream(set, get),
   disconnectEvents: () => closeEventStream(),
 
-  setPhase: (phase) => set({ phase }),
+  setPhase: (phase) => set({ phase, morph: false }),
 
   openDay: (date) => set({ dayDate: date, phase: "day" }),
 
@@ -323,16 +350,19 @@ export const useStore = create<AppState>((set, get) => ({
     set({ today });
   },
 
-  openDayEnd: () => {
+  openDayEnd: (from = null) => {
     const today = get().today;
     if (!today) return;
     set({
       phase: "dayEnd",
+      morph: from != null,
       dayEnd: {
         kind: "preview",
         at: Date.now(),
         day: today,
         unclosed: null,
+        from,
+        leaving: false,
         closing: false,
         error: null,
         result: null,
@@ -359,6 +389,14 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  leaveDayEnd: () => {
+    const cur = get().dayEnd;
+    if (!cur || cur.closing || cur.result) return;
+    // Bent in from the timer: the screen plays that back and then calls keepWorking().
+    if (cur.from && !cur.leaving) set({ dayEnd: { ...cur, leaving: true } });
+    else if (!cur.from) void get().keepWorking();
+  },
+
   keepWorking: async () => {
     const cur = get().dayEnd;
     if (cur?.kind === "unclosed") {
@@ -368,17 +406,17 @@ export const useStore = create<AppState>((set, get) => ({
         /* the day stays open either way; the question returns on the next entry */
       }
     }
-    set({ phase: "timer", dayEnd: null });
+    set({ phase: "timer", dayEnd: null, morph: cur?.from != null });
   },
 
   finishDayEnd: async () => {
     if (get().dayEnd?.kind !== "unclosed") {
-      set({ phase: "timer", dayEnd: null });
+      set({ phase: "timer", dayEnd: null, morph: false });
       return;
     }
     // Yesterday is settled — boot again for today's state and greeting.
     await get().boot();
-    set({ phase: get().bootTarget });
+    set({ phase: get().bootTarget, morph: false });
   },
 
   refreshToday: async () => {

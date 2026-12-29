@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { DateTime } from "luxon";
 import {
   ANCHOR_HOUR,
@@ -49,10 +57,25 @@ interface Props {
   shape?: DayArcShape;
   state?: DayArcState;
   /**
+   * Reveal only: begin as the timer's shallow arc, where it was on screen, and
+   * bend into the day arc while the blocks rise. `leaving` plays it back.
+   */
+  morph?: DayArcMorph;
+  /**
    * Freeze the arc at this moment: an open block is drawn up to here and does
    * not grow. Without it an open block follows the clock.
    */
   now?: number;
+}
+
+export interface DayArcMorph {
+  /** The timer's arc on screen (its SVG box, viewport px). */
+  from: { left: number; top: number; width: number };
+  /** The timer was running: the block in progress stands from the start. */
+  running: boolean;
+  /** Bend back into the timer's arc, then call `onLeft`. */
+  leaving: boolean;
+  onLeft: () => void;
 }
 
 /** Where the arc sits in its viewBox, and how thick blocks are on it. */
@@ -109,13 +132,88 @@ const REVEAL_STAGGER_MS = 110;
 const LABEL_FADE_MS = 250; // the longest block's label fading in closes the reveal
 const REVEAL_MAX_MS = 1900; // the whole reveal, however many blocks — under two seconds
 const LABEL_GAP = 16; // longest block's duration label, outside its outer edge
+const MORPH_MS = 800; // the timer's arc bends into the day arc
+const MORPH_RISE_AT_MS = 560; // blocks start rising as the bend completes
+const MORPH_MAX_MS = 2250; // bend and reveal together
+const MORPH_BACK_SPEED = 2.4; // going back is a retreat, not a ceremony
 const LIVE_REFRESH_MS = 5_000; // live mode re-reads the clock this often; growth stays imperceptible
 
 /** Step between blocks in a reveal: 110 ms, or less when the day has many. */
-function revealStagger(count: number): number {
+function revealStagger(count: number, delay: number, max: number): number {
   if (count < 2) return 0;
-  const room = REVEAL_MAX_MS - REVEAL_DELAY_MS - SETTLE_MS - LABEL_FADE_MS;
+  const room = max - delay - SETTLE_MS - LABEL_FADE_MS;
   return Math.min(REVEAL_STAGGER_MS, room / (count - 1));
+}
+
+const lerp = (a: number, b: number, p: number) => a + (b - a) * p;
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+/**
+ * One arc bending into another: sweep and arc length interpolate and the
+ * radius follows, while the apex (the top of the arc) travels in a straight
+ * line. Blocks keep their place in time throughout.
+ */
+function bend(a: Geometry, b: Geometry, p: number): Geometry {
+  const sweep = lerp(a.sweep, b.sweep, p);
+  const rin = lerp(a.rin * a.sweep, b.rin * b.sweep, p) / sweep;
+  return {
+    w: b.w,
+    h: b.h,
+    cx: lerp(a.cx, b.cx, p),
+    cy: lerp(a.cy - a.rin, b.cy - b.rin, p) + rin,
+    rin,
+    sweep,
+    base: lerp(a.base, b.base, p),
+    rise: lerp(a.rise, b.rise, p),
+  };
+}
+
+/**
+ * The morph's clock: ms along the bend, running forward to MORPH_MS, or back
+ * to 0 (faster) when `leaving` — at which point `onLeft` fires once.
+ */
+function useMorphTime(active: boolean, leaving: boolean, onLeft: (() => void) | undefined): number {
+  const [t, setT] = useState(0);
+  const tRef = useRef(0);
+  const left = useRef(false);
+  const onLeftRef = useRef(onLeft);
+  onLeftRef.current = onLeft;
+
+  useEffect(() => {
+    if (!active) {
+      // Nothing to play back: leave at once.
+      if (leaving && !left.current) {
+        left.current = true;
+        onLeftRef.current?.();
+      }
+      return;
+    }
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      const next = leaving
+        ? Math.max(0, tRef.current - dt * MORPH_BACK_SPEED)
+        : Math.min(MORPH_MS, tRef.current + dt);
+      tRef.current = next;
+      setT(next);
+      if (leaving && next <= 0) {
+        if (!left.current) {
+          left.current = true;
+          onLeftRef.current?.();
+        }
+        return;
+      }
+      if (!leaving && next >= MORPH_MS) return;
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [active, leaving]);
+
+  return active ? t : MORPH_MS;
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -165,7 +263,13 @@ interface Entrance {
  * `targets`. With an `entrance`, block i is held flat until its turn comes, so
  * blocks rise one after another in day order.
  */
-function useRaise(targets: number[], entrance: Entrance | null, reduce: boolean): number[] {
+function useRaise(
+  targets: number[],
+  entrance: Entrance | null,
+  reduce: boolean,
+  /** Blocks that already stand when the arc appears: no waiting, no rising. */
+  standing: boolean[] = []
+): number[] {
   const raise = useRef<number[]>([]);
   const born = useRef<number | null>(null);
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -188,9 +292,9 @@ function useRaise(targets: number[], entrance: Entrance | null, reduce: boolean)
       last = now;
       let pending = false;
       raise.current = targets.map((target, i) => {
-        const due = stagger == null || now >= t0 + stagger * i;
+        const due = standing[i] || stagger == null || now >= t0 + stagger * i;
         const goal = due ? target : 0;
-        let r = raise.current[i] ?? 0;
+        let r = raise.current[i] ?? (standing[i] ? 1 : 0);
         r += (goal - r) * Math.min(1, dt / EASE_MS);
         if (Math.abs(goal - r) < 0.004) r = goal;
         if (!due || r !== goal) pending = true;
@@ -205,7 +309,7 @@ function useRaise(targets: number[], entrance: Entrance | null, reduce: boolean)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, reduce, delay, stagger]);
 
-  return targets.map((target, i) => raise.current[i] ?? (reduce ? target : 0));
+  return targets.map((target, i) => raise.current[i] ?? (reduce || standing[i] ? target : 0));
 }
 
 /** True once the entrance has finished — the moment the longest block lights up. */
@@ -233,10 +337,40 @@ export function DayArc({
   mode,
   shape = "full",
   state = "idle",
+  morph,
   now: frozenNow,
 }: Props) {
-  const g = shape === "shallow" ? SHALLOW : FULL;
   const reduce = usePrefersReducedMotion();
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  // Morph: the timer's arc, expressed in this SVG's own units, is where the
+  // bend starts. Measured before the first paint so the hand-over is seamless.
+  const [bendFrom, setBendFrom] = useState<Geometry | null>(null);
+  useLayoutEffect(() => {
+    const own = svgRef.current?.getBoundingClientRect();
+    if (!morph || reduce || shape !== "full" || !own || !own.width) return;
+    const k = own.width / FULL.w; // px per unit here
+    const ks = morph.from.width / SHALLOW.w; // px per unit on the timer
+    const u = ks / k;
+    setBendFrom({
+      w: FULL.w,
+      h: FULL.h,
+      cx: (morph.from.left + SHALLOW.cx * ks - own.left) / k,
+      cy: (morph.from.top + SHALLOW.cy * ks - own.top) / k,
+      rin: SHALLOW.rin * u,
+      sweep: SHALLOW.sweep,
+      base: SHALLOW.base * u,
+      rise: SHALLOW.rise * u,
+    });
+    // Measured once: the hand-over happens when the arc mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const bending = bendFrom != null;
+  const leaving = morph?.leaving === true;
+  const morphT = useMorphTime(bending, leaving, morph?.onLeft);
+  const bent = easeInOut(clamp01(morphT / MORPH_MS)); // 0 = the timer's arc, 1 = the day arc
+  const g =
+    shape === "shallow" ? SHALLOW : bendFrom && bent < 1 ? bend(bendFrom, FULL, bent) : FULL;
   const live = mode === "live";
   const interactive = mode === "raised";
   const hasOpen = spans.some((s) => s.endTs == null);
@@ -270,21 +404,38 @@ export function DayArc({
 
   // Which blocks stand. Live: only the one in progress — or all, once the day
   // is closed. Otherwise every block, brought up by the entrance.
-  const entrance: Entrance | null = live
-    ? null
-    : mode === "reveal"
-      ? { delay: REVEAL_DELAY_MS, stagger: revealStagger(blocks.length) }
-      : { delay: 0, stagger: RAISED_STAGGER_MS };
+  // In a morph the reveal starts later (the arc is still bending) and the block
+  // that stood on the timer keeps standing. Leaving lays everything else down.
+  const entrance: Entrance | null =
+    live || leaving
+      ? null
+      : mode === "reveal"
+        ? morph && !reduce
+          ? {
+              delay: MORPH_RISE_AT_MS,
+              stagger: revealStagger(blocks.length, MORPH_RISE_AT_MS, MORPH_MAX_MS),
+            }
+          : {
+              delay: REVEAL_DELAY_MS,
+              stagger: revealStagger(blocks.length, REVEAL_DELAY_MS, REVEAL_MAX_MS),
+            }
+        : { delay: 0, stagger: RAISED_STAGGER_MS };
+  const standsFromTimer = morph?.running === true && !reduce;
+  const standing = useMemo(
+    () => blocks.map((b) => standsFromTimer && b.open),
+    [blocks, standsFromTimer]
+  );
   const targets = useMemo(
     () =>
-      blocks.map((b) => {
+      blocks.map((b, i) => {
+        if (leaving) return standing[i] ? 1 : 0;
         if (!live || state === "closed") return 1;
         return state === "running" && b.open ? 1 : 0;
       }),
-    [blocks, live, state]
+    [blocks, live, state, leaving, standing]
   );
-  const raise = useRaise(targets, entrance, reduce);
-  const entranceDone = useEntranceDone(blocks.length, entrance, reduce);
+  const raise = useRaise(targets, entrance, reduce, standing);
+  const entranceDone = useEntranceDone(blocks.length, entrance, reduce) && !leaving;
 
   // One block can be in focus: under the pointer, or picked by tap / keyboard.
   const [hover, setHover] = useState<number | null>(null);
@@ -324,11 +475,16 @@ export function DayArc({
     };
   }
 
-  // "Now" on the arc — live mode only, and not once the day is closed.
+  // "Now" on the arc — live mode, and not once the day is closed. In a morph it
+  // is carried over from the timer and fades as the arc starts to bend.
   const nowMark =
-    live && state !== "closed" && layout.nowAt != null
+    layout.nowAt != null && ((live && state !== "closed") || (bending && morphT < 260))
       ? polar(trackR, angle(layout.nowAt))
       : null;
+  // While bending, the day arc's own furniture comes in late: numbers and
+  // labels would only fight the clock that is still fading out underneath.
+  const late = bending ? clamp01((bent - 0.7) / 0.3) : 1;
+  const totalIn = bending ? clamp01((bent - 0.62) / 0.38) : 1;
 
   const num = active ? durationLabel(active.durMs) : totalLabel(layout.totalMs);
   const sub = active
@@ -352,8 +508,11 @@ export function DayArc({
       : "no focus blocks yet";
 
   return (
-    <figure className={`dayarc dayarc-${mode} dayarc-${shape}${live ? ` is-${state}` : ""}`}>
+    <figure
+      className={`dayarc dayarc-${mode} dayarc-${shape}${live ? ` is-${state}` : ""}${bending && bent < 1 ? " is-bending" : ""}`}
+    >
       <svg
+        ref={svgRef}
         className="dayarc-svg"
         viewBox={`0 0 ${g.w} ${g.h}`}
         role={interactive ? "group" : "img"}
@@ -369,7 +528,7 @@ export function DayArc({
           ? layout.ticks.map((tk, i) => {
               const [x, y] = polar(g.rin - 20, angle(tk.at));
               return (
-                <text key={i} className="dayarc-tick" x={x} y={y}>
+                <text key={i} className="dayarc-tick" x={x} y={y} opacity={late}>
                   {tk.label}
                 </text>
               );
@@ -382,7 +541,9 @@ export function DayArc({
             })}
 
         {blocks.map((b, i) => {
-          const current = live && state === "running" && b.open;
+          // In a morph the block that was in progress keeps its light for a moment.
+          const current =
+            (live && state === "running" && b.open) || (bending && standing[i] && morphT < 300);
           const lit = live
             ? state === "closed" && b.longest
             : active
@@ -403,6 +564,8 @@ export function DayArc({
               key={b.index}
               className={cls}
               d={sector(angle(b.from), angle(b.to), g.rin, g.rin + thickness(b.height, raise[i]))}
+              // Finished blocks sit back on the timer and come forward as the arc bends.
+              opacity={bending && bent < 1 && !current ? lerp(0.7, 1, bent) : undefined}
               {...(interactive
                 ? {
                     tabIndex: 0,
@@ -424,10 +587,11 @@ export function DayArc({
 
         {nowMark && (
           <circle
-            className="dayarc-now"
+            className={`dayarc-now${bending ? (morph?.running ? " is-running" : " is-paused") : ""}`}
             cx={nowMark[0]}
             cy={nowMark[1]}
-            r={shape === "shallow" ? 3 : 5}
+            r={shape === "shallow" ? 3 : bending ? g.base : 5}
+            opacity={bending ? 1 - clamp01(morphT / 250) : undefined}
           />
         )}
 
@@ -449,11 +613,12 @@ export function DayArc({
               x={g.cx}
               y={g.cy + 32}
               style={{ fontSize: numSize }}
+              opacity={totalIn}
               aria-live={interactive ? "polite" : undefined}
             >
               {num}
             </text>
-            <text className="dayarc-sub" x={g.cx} y={g.cy + 72}>
+            <text className="dayarc-sub" x={g.cx} y={g.cy + 72} opacity={late}>
               {sub}
             </text>
           </>

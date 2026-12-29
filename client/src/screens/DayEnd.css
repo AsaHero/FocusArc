@@ -67,6 +67,40 @@
   margin-top: 8px;
 }
 
+/* ---- opened from the timer: the arc bends in, the rest follows ------------- */
+
+.dayend-stack.is-morph .dayend-head {
+  animation: dayend-arrive 0.4s var(--ease) 0.65s both;
+}
+
+.dayend-stack.is-morph .dayarc-caption,
+.dayend-stack.is-morph .dayend-streak,
+.dayend-stack.is-morph .dayend-actions {
+  animation: dayend-arrive 0.4s var(--ease) 0.95s both;
+}
+
+/* A button waiting for its turn must not look switched off once it shows. */
+.dayend-stack.is-morph .dayend-actions .btn:disabled {
+  opacity: 1;
+}
+
+/* "Still working": everything but the arc steps away while it bends back. */
+.dayend-stack.is-leaving .dayend-head,
+.dayend-stack.is-leaving .dayarc-caption,
+.dayend-stack.is-leaving .dayend-streak,
+.dayend-stack.is-leaving .dayend-actions,
+.dayend-stack.is-leaving .dayend-status {
+  animation: none;
+  opacity: 0;
+  transition: opacity 0.15s linear;
+}
+
+@keyframes dayend-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
 @media (max-width: 520px) {
   .dayend-actions {
     flex-direction: column-reverse;
