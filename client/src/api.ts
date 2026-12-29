@@ -238,17 +238,19 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  start: () => req<{ active: ActiveSession }>("/sessions/start", { method: "POST" }),
+  start: () =>
+    req<{ active: ActiveSession; today: DaySummary }>("/sessions/start", { method: "POST" }),
   pause: (id: number) =>
-    req<{ active: ActiveSession }>("/sessions/pause", {
+    req<{ active: ActiveSession; today: DaySummary }>("/sessions/pause", {
       method: "POST",
       body: JSON.stringify({ id }),
     }),
   resume: (id: number) =>
-    req<{ active: ActiveSession }>("/sessions/resume", {
+    req<{ active: ActiveSession; today: DaySummary }>("/sessions/resume", {
       method: "POST",
       body: JSON.stringify({ id }),
     }),
+
   editSession: (id: number, patch: SessionPatch) =>
     req<{ day: DayDetail }>(`/sessions/${id}`, {
       method: "PATCH",

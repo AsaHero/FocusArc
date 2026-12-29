@@ -59,9 +59,15 @@
   align-items: center;
 }
 
+/* the day's arc, where the pulse line used to be */
+.timer-stage .dayarc {
+  margin-top: 12px;
+  min-height: 58px;
+}
+
 /* streak; the rest of the line is kept free for future hints */
 .timer-today {
-  margin-top: 52px;
+  margin-top: 22px;
   min-height: 18px;
   font-size: 15px;
   letter-spacing: 0.04em;
@@ -182,7 +188,7 @@
     padding: 8px 10px;
   }
   .timer-today {
-    margin-top: 40px;
+    margin-top: 16px;
   }
   .timer-hints {
     display: none;

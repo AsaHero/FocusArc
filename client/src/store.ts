@@ -58,6 +58,8 @@ interface AppState {
   anchorAt: number;
   greeting: GreetingPayload | null;
   dayEnd: DayEndState | null;
+  /** The day closed in this sitting — the timer keeps its arc until the next start. */
+  lastClosed: DaySummary | null;
   history: History | null;
   /** Focus-day label the Day page is showing, set by openDay(). */
   dayDate: string | null;
@@ -194,6 +196,7 @@ export const useStore = create<AppState>((set, get) => ({
   anchorAt: Date.now(),
   greeting: null,
   dayEnd: null,
+  lastClosed: null,
   history: null,
   dayDate: null,
   cache: readCache(),
@@ -280,6 +283,7 @@ export const useStore = create<AppState>((set, get) => ({
       active: null,
       greeting: null,
       dayEnd: null,
+      lastClosed: null,
       history: null,
       cache: null,
       phase: "auth",
@@ -295,24 +299,28 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  // start / pause / resume answer with the day as well as the session, so the
+  // arc's blocks follow at once instead of waiting for the event stream.
   start: async () => {
-    const { active } = await api.start();
+    const { active, today } = await api.start();
     setActive(set, active);
-    set({ phase: "timer" });
+    set({ today, lastClosed: null, phase: "timer" });
   },
 
   pause: async () => {
     const id = get().active?.id;
     if (!id) return;
-    const { active } = await api.pause(id);
+    const { active, today } = await api.pause(id);
     setActive(set, active);
+    set({ today });
   },
 
   resume: async () => {
     const id = get().active?.id;
     if (!id) return;
-    const { active } = await api.resume(id);
+    const { active, today } = await api.resume(id);
     setActive(set, active);
+    set({ today });
   },
 
   openDayEnd: () => {
@@ -342,6 +350,7 @@ export const useStore = create<AppState>((set, get) => ({
         active: null,
         anchorAt: Date.now(),
         today,
+        lastClosed: day,
         dayEnd: { ...cur, day, closing: false, error: null, result: { reportSent, reportError } },
       });
       persistToday(get, today);
@@ -410,6 +419,7 @@ setLogoutHandler(() => {
     active: null,
     greeting: null,
     dayEnd: null,
+    lastClosed: null,
     history: null,
     cache: null,
     phase: "auth",

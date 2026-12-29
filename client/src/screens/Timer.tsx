@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FlipClock } from "../components/FlipClock";
-import { PulseLine } from "../components/PulseLine";
+import { DayArc, type DayArcState } from "../components/DayArc";
 import { Button } from "../components/Button";
 import { Logo } from "../components/Logo";
 import { useStore, liveTodayMs } from "../store";
@@ -52,7 +52,9 @@ const ExitFsIcon = () => (
 const Kbd = ({ children }: { children: ReactNode }) => <kbd className="kbd">{children}</kbd>;
 
 export function Timer() {
-  const { active, today, anchorAt, start, pause, resume, openDayEnd, setPhase } = useStore();
+  const { active, today, anchorAt, lastClosed, start, pause, resume, openDayEnd, setPhase } =
+    useStore();
+  const tz = useStore((s) => s.settings?.timezone) ?? "local";
   const running = active?.state === "running";
   const now = useNow(running);
   const fullscreen = useIsFullscreen();
@@ -84,7 +86,20 @@ export function Timer() {
   // drops back to zero after a pause or a return to the day.
   const { h, m, s } = hms(liveTodayMs({ active, anchorAt, today }, now));
 
-  const lineState = active ? (running ? "running" : "paused") : "stopped";
+  // The arc under the clock is the day so far. After the day is closed it stays
+  // unfolded — also when the date has already rolled over and "today" is empty —
+  // until the next day starts.
+  const arcDay = today && today.sessions.length === 0 && lastClosed ? lastClosed : today;
+  // Stable between day updates: this screen re-renders four times a second,
+  // the arc should only move when the day's spans do.
+  const arcSpans = useMemo(() => (arcDay?.sessions ?? []).flatMap((x) => x.spans), [arcDay]);
+  const arcState: DayArcState = active
+    ? running
+      ? "running"
+      : "paused"
+    : arcDay && !arcDay.open && arcDay.sessions.length > 0
+      ? "closed"
+      : "idle";
 
   return (
     <div className={`screen timer-screen${running ? " ambient" : ""}`}>
@@ -115,7 +130,16 @@ export function Timer() {
 
       <div className="timer-stage">
         <FlipClock h={h} m={m} s={s} />
-        <PulseLine state={lineState} />
+        {arcDay && (
+          <DayArc
+            spans={arcSpans}
+            tz={tz}
+            date={arcDay.date}
+            mode="live"
+            shape="shallow"
+            state={arcState}
+          />
+        )}
       </div>
 
       <div className="timer-today">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { DateTime } from "luxon";
 import { motion } from "framer-motion";
 import { useStore } from "../store";
@@ -54,6 +54,11 @@ export function Day() {
     };
   }, [dayDate]);
 
+  const spans: SessionView["spans"] = useMemo(
+    () => (day?.sessions ?? []).flatMap((s) => s.spans),
+    [day]
+  );
+
   if (!dayDate) {
     return (
       <div className="screen day-screen">
@@ -68,7 +73,6 @@ export function Day() {
 
   const title = DateTime.fromISO(dayDate).toFormat("cccc, LLL d");
   const stats = day?.stats;
-  const spans: SessionView["spans"] = (day?.sessions ?? []).flatMap((s) => s.spans);
 
   function applyChange(next: DayDetail) {
     setDay(next);

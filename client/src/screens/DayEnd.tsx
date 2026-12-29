@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { DateTime } from "luxon";
 import { motion } from "framer-motion";
 import { Button } from "../components/Button";
@@ -27,10 +27,11 @@ export function DayEnd() {
   useEffect(() => {
     if (!dayEnd) setPhase("timer");
   }, [dayEnd, setPhase]);
+  const shown = dayEnd?.day;
+  const spans = useMemo(() => (shown?.sessions ?? []).flatMap((s) => s.spans), [shown]);
   if (!dayEnd) return <div className="screen dayend-screen" />;
 
   const { day, kind, unclosed, closing, error, result } = dayEnd;
-  const spans = day.sessions.flatMap((s) => s.spans);
   const date = DateTime.fromISO(day.date);
 
   // The streak this day earns once closed. Before closing the server does not

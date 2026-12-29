@@ -194,23 +194,25 @@ router.post("/greeting/seen", (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
+// start / pause / resume answer with the day too: its spans change with each
+// of them, and the timer's arc draws from those.
 router.post("/sessions/start", (req: AuthedRequest, res) => {
   const s = startSession(req.userId!);
-  res.json({ active: activeView(s) });
+  res.json({ active: activeView(s), today: daySummary(getUser(req.userId!)!) });
   broadcastState(req.userId!);
 });
 
 router.post("/sessions/pause", (req: AuthedRequest, res) => {
   const s = pauseSession(req.userId!, Number(req.body?.id));
   if (!s) return res.status(404).json({ error: "Session not found" });
-  res.json({ active: activeView(s) });
+  res.json({ active: activeView(s), today: daySummary(getUser(req.userId!)!) });
   broadcastState(req.userId!);
 });
 
 router.post("/sessions/resume", (req: AuthedRequest, res) => {
   const s = resumeSession(req.userId!, Number(req.body?.id));
   if (!s) return res.status(404).json({ error: "Session not found" });
-  res.json({ active: activeView(s) });
+  res.json({ active: activeView(s), today: daySummary(getUser(req.userId!)!) });
   broadcastState(req.userId!);
 });
 

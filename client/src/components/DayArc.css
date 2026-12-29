@@ -60,6 +60,71 @@
   stroke-width: 1.5;
 }
 
+/* ---- live: the day as it happens (timer) ---------------------------------- */
+
+/* Finished blocks step back; the one in progress carries the light. */
+.dayarc-live .dayarc-block {
+  opacity: 0.7;
+}
+
+.dayarc-live.is-closed .dayarc-block {
+  opacity: 1;
+}
+
+.dayarc-live .dayarc-block.is-current {
+  fill: var(--arc-hi);
+  opacity: 1;
+  animation: dayarc-pulse 2.6s var(--ease) infinite;
+}
+
+.dayarc-now {
+  fill: var(--muted);
+}
+
+.dayarc-live.is-running .dayarc-now {
+  fill: var(--text);
+  animation: dayarc-pulse 2.6s var(--ease) infinite;
+}
+
+.dayarc-live.is-paused .dayarc-now {
+  fill: var(--amber);
+}
+
+/* Soft, and never dimmer than a finished block. */
+@keyframes dayarc-pulse {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ---- shallow: the gentle arc under the timer's clock ---------------------- */
+
+.dayarc-shallow {
+  --arc-max: 420px;
+}
+
+.dayarc-shallow .dayarc-svg {
+  width: min(60vw, var(--arc-max));
+}
+
+.dayarc-shallow .dayarc-track {
+  stroke: var(--border);
+}
+
+.dayarc-shallow .dayarc-block.is-lit,
+.dayarc-shallow .dayarc-block.is-current {
+  filter: drop-shadow(0 0 5px rgba(233, 196, 96, 0.65));
+}
+
+.dayarc-notch {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
 .dayarc-toplabel {
   fill: var(--text);
   font-family: var(--mono);
@@ -108,5 +173,15 @@
   }
   .dayarc-toplabel {
     animation: none;
+  }
+  .dayarc-live .dayarc-block.is-current,
+  .dayarc-live.is-running .dayarc-now {
+    animation: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .dayarc-shallow .dayarc-svg {
+    width: min(84vw, var(--arc-max));
   }
 }
