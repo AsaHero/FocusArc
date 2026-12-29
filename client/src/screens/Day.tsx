@@ -9,7 +9,7 @@ import {
   type SessionPatch,
 } from "../api";
 import { humanDuration } from "../format";
-import { OccupancyStrip } from "../components/OccupancyStrip";
+import { DayArc } from "../components/DayArc";
 import "./shared.css";
 import "./Settings.css";
 import "./Day.css";
@@ -127,29 +127,13 @@ export function Day() {
           <p className="muted">Couldn’t load this day.</p>
         ) : (
           <>
-            <OccupancyStrip
-              spans={spans}
-              tz={tz}
-              date={dayDate}
-              centerOfMassTs={stats?.centerOfMassTs}
-              height={112}
-            />
+            <DayArc key={dayDate} spans={spans} tz={tz} date={dayDate} mode="raised" />
 
             {stats && (
               <div className="day-stats">
-                <StatTile label="Focused" value={humanDuration(stats.focusedMs)} primary />
                 <StatTile label="Active" value={`${Math.round(stats.activeRatio * 100)}%`} />
                 <StatTile label="Sessions" value={String(stats.sessionCount)} />
                 <StatTile label="Pauses" value={String(stats.pauseCount)} />
-                <StatTile
-                  label="Span"
-                  value={
-                    stats.firstStartTs != null && stats.lastEndTs != null
-                      ? `${clock(stats.firstStartTs, tz)}–${clock(stats.lastEndTs, tz)}`
-                      : "—"
-                  }
-                />
-                <StatTile label="Longest focus" value={humanDuration(stats.longestFocusMs)} />
                 <StatTile label="Longest gap" value={humanDuration(stats.longestPauseMs)} />
                 <StatTile label="Centre" value={clock(stats.centerOfMassTs, tz)} />
                 <StatTile
@@ -176,17 +160,9 @@ export function Day() {
   );
 }
 
-function StatTile({
-  label,
-  value,
-  primary,
-}: {
-  label: string;
-  value: string;
-  primary?: boolean;
-}) {
+function StatTile({ label, value }: { label: string; value: string }) {
   return (
-    <div className={primary ? "day-tile day-tile-primary" : "day-tile"}>
+    <div className="day-tile">
       <span className="day-tile-value mono">{value}</span>
       <span className="day-tile-label">{label}</span>
     </div>

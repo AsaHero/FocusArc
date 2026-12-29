@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
@@ -41,6 +42,13 @@ export default defineConfig({
       },
     }),
   ],
+  resolve: {
+    alias: {
+      // Day-arc geometry lives in the server package and is shared as source,
+      // so the screen and the Telegram report image can never drift apart.
+      "@shape": fileURLToPath(new URL("../server/src/shape", import.meta.url)),
+    },
+  },
   server: {
     port: 5173,
     proxy: {

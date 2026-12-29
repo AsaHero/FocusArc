@@ -95,11 +95,6 @@
   border-radius: 10px;
 }
 
-.day-tile-primary {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
-}
-
 .day-tile-value {
   font-size: 17px;
   font-weight: 700;

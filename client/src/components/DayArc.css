@@ -1,0 +1,85 @@
+.dayarc {
+  --arc-hi: #ebcb72;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.dayarc-svg {
+  display: block;
+  width: min(100%, 600px);
+  height: auto;
+  overflow: visible;
+  touch-action: manipulation;
+}
+
+.dayarc-track {
+  fill: none;
+  stroke: var(--surface-2);
+  stroke-linecap: round;
+}
+
+.dayarc-tick {
+  fill: var(--muted);
+  font-family: var(--ui);
+  font-size: 15px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.dayarc-block {
+  fill: var(--accent);
+  cursor: pointer;
+  outline: none;
+  transition: fill 0.2s var(--ease), opacity 0.2s var(--ease);
+}
+
+.dayarc-block.is-approx {
+  fill-opacity: 0.45;
+}
+
+.dayarc-block.is-lit {
+  fill: var(--arc-hi);
+  filter: drop-shadow(0 0 12px rgba(233, 196, 96, 0.75));
+}
+
+.dayarc-block.is-dim {
+  opacity: 0.4;
+}
+
+.dayarc-block:focus-visible {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.dayarc-num {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-weight: 700;
+  text-anchor: middle;
+  letter-spacing: -0.02em;
+  word-spacing: -0.2em;
+}
+
+.dayarc-sub {
+  fill: var(--muted);
+  font-family: var(--ui);
+  font-size: 19px;
+  text-anchor: middle;
+}
+
+.dayarc-caption {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: var(--text);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dayarc-block {
+    transition: none;
+  }
+}
