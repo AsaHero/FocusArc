@@ -8,6 +8,7 @@ import {
   type DaySummary,
   type History,
   type PublicSettings,
+  type UnclosedDay,
 } from "./api";
 import { readCache, writeCache, clearCache, cacheFromBootstrap, type CacheShape } from "./cache";
 
@@ -16,7 +17,7 @@ export type Phase =
   | "auth"
   | "greeting"
   | "timer"
-  | "sessionEnd"
+  | "dayEnd"
   | "settings"
   | "account"
   | "history"
@@ -26,6 +27,22 @@ interface GreetingPayload {
   text: string;
   name: string;
   date: string;
+}
+
+/** The end-of-day screen: a preview before closing, then the result after. */
+export interface DayEndState {
+  /** "preview" — End day was pressed; "unclosed" — a day left paused overnight, asked on entry. */
+  kind: "preview" | "unclosed";
+  /** When the screen opened. A block still running is drawn up to here and does not grow. */
+  at: number;
+  /** The day as it stood at `at`; replaced by the final day once it is closed. */
+  day: DaySummary;
+  unclosed: UnclosedDay | null;
+  closing: boolean;
+  /** Closing failed (network, server) — nothing was closed. */
+  error: string | null;
+  /** Set once the day is closed. */
+  result: { reportSent: boolean; reportError?: string } | null;
 }
 
 interface AppState {
@@ -40,7 +57,7 @@ interface AppState {
   /** client timestamp (ms) when `active.elapsedMs` was measured, for live ticking */
   anchorAt: number;
   greeting: GreetingPayload | null;
-  lastSessionMs: number | null;
+  dayEnd: DayEndState | null;
   history: History | null;
   /** Focus-day label the Day page is showing, set by openDay(). */
   dayDate: string | null;
@@ -58,8 +75,14 @@ interface AppState {
   start: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
-  stop: () => Promise<void>;
-  endDay: () => Promise<{ reportSent: boolean; reportError?: string }>;
+  /** End day: open the preview. Changes nothing until closeDay(). */
+  openDayEnd: () => void;
+  /** Confirm on the end-of-day screen: close the day and send the report. */
+  closeDay: () => Promise<void>;
+  /** Back out of the end-of-day screen: "Still working" / "Continue this day". */
+  keepWorking: () => Promise<void>;
+  /** Leave the end-of-day screen after the day has been closed. */
+  finishDayEnd: () => Promise<void>;
   refreshToday: () => Promise<void>;
   loadHistory: () => Promise<void>;
   saveSettings: (patch: {
@@ -74,6 +97,17 @@ export function liveElapsed(s: Pick<AppState, "active" | "anchorAt">, now: numbe
   if (!s.active) return 0;
   if (s.active.state === "running") return s.active.elapsedMs + (now - s.anchorAt);
   return s.active.elapsedMs;
+}
+
+/** Live total for the day: its finished sessions plus the active one, ticking while it runs. */
+export function liveTodayMs(
+  s: Pick<AppState, "active" | "anchorAt" | "today">,
+  now: number
+): number {
+  const done = (s.today?.sessions ?? [])
+    .filter((x) => x.state === "done")
+    .reduce((sum, x) => sum + x.durationMs, 0);
+  return done + liveElapsed(s, now);
 }
 
 function setActive(set: (p: Partial<AppState>) => void, active: ActiveSession | null) {
@@ -159,7 +193,7 @@ export const useStore = create<AppState>((set, get) => ({
   active: null,
   anchorAt: Date.now(),
   greeting: null,
-  lastSessionMs: null,
+  dayEnd: null,
   history: null,
   dayDate: null,
   cache: readCache(),
@@ -185,10 +219,25 @@ export const useStore = create<AppState>((set, get) => ({
         cache,
       });
 
+      // A day left paused overnight is settled first: close it or keep going.
       let target: Phase = "timer";
-      if (b.active) target = "timer";
+      if (b.unclosedDay) target = "dayEnd";
+      else if (b.active) target = "timer";
       else if (b.greeting.due) target = "greeting";
-      set({ bootTarget: target });
+      set({
+        bootTarget: target,
+        dayEnd: b.unclosedDay
+          ? {
+              kind: "unclosed",
+              at: Date.now(),
+              day: b.today,
+              unclosed: b.unclosedDay,
+              closing: false,
+              error: null,
+              result: null,
+            }
+          : null,
+      });
 
       get().connectEvents();
     } catch {
@@ -230,6 +279,7 @@ export const useStore = create<AppState>((set, get) => ({
       today: null,
       active: null,
       greeting: null,
+      dayEnd: null,
       history: null,
       cache: null,
       phase: "auth",
@@ -265,25 +315,61 @@ export const useStore = create<AppState>((set, get) => ({
     setActive(set, active);
   },
 
-  stop: async () => {
-    const id = get().active?.id;
-    if (!id) return;
-    const { session, today } = await api.stop(id);
-    set({ active: null, today, lastSessionMs: session.durationMs, phase: "sessionEnd" });
-    persistToday(get, today);
+  openDayEnd: () => {
+    const today = get().today;
+    if (!today) return;
+    set({
+      phase: "dayEnd",
+      dayEnd: {
+        kind: "preview",
+        at: Date.now(),
+        day: today,
+        unclosed: null,
+        closing: false,
+        error: null,
+        result: null,
+      },
+    });
   },
 
-  endDay: async () => {
-    const id = get().active?.id;
-    if (id) {
-      // capture the in-progress duration for the SessionEnd screen
-      const live = liveElapsed(get(), Date.now());
-      set({ lastSessionMs: live });
+  closeDay: async () => {
+    const cur = get().dayEnd;
+    if (!cur || cur.closing || cur.result) return;
+    set({ dayEnd: { ...cur, closing: true, error: null } });
+    try {
+      const { day, today, reportSent, reportError } = await api.endDay();
+      set({
+        active: null,
+        anchorAt: Date.now(),
+        today,
+        dayEnd: { ...cur, day, closing: false, error: null, result: { reportSent, reportError } },
+      });
+      persistToday(get, today);
+    } catch (e) {
+      set({ dayEnd: { ...cur, closing: false, error: (e as Error).message } });
     }
-    const { today, reportSent, reportError } = await api.endDay();
-    set({ active: null, today, phase: "sessionEnd" });
-    persistToday(get, today);
-    return { reportSent, reportError };
+  },
+
+  keepWorking: async () => {
+    const cur = get().dayEnd;
+    if (cur?.kind === "unclosed") {
+      try {
+        await api.continueDay();
+      } catch {
+        /* the day stays open either way; the question returns on the next entry */
+      }
+    }
+    set({ phase: "timer", dayEnd: null });
+  },
+
+  finishDayEnd: async () => {
+    if (get().dayEnd?.kind !== "unclosed") {
+      set({ phase: "timer", dayEnd: null });
+      return;
+    }
+    // Yesterday is settled — boot again for today's state and greeting.
+    await get().boot();
+    set({ phase: get().bootTarget });
   },
 
   refreshToday: async () => {
@@ -323,6 +409,7 @@ setLogoutHandler(() => {
     today: null,
     active: null,
     greeting: null,
+    dayEnd: null,
     history: null,
     cache: null,
     phase: "auth",

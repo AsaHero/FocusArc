@@ -19,9 +19,17 @@ Dark, quiet, focused — the timer is the product.
 - **Sign up with a unique name + password.** Each user gets private sessions,
   streak, and Telegram config. Tokens live in `localStorage`.
 - **Focus days, not calendar days.** Work counts toward the *focus day* you
-  started — late-night sessions that cross midnight stay on the same day. You
-  close a focus day with the **End day** button (which also sends the report).
-  A focus day left open for >24h auto-closes as a safety net.
+  started — late-night work that crosses midnight stays on the same day.
+- **A day has two events: start and end.** In between there is only pause and
+  resume, and the clock shows the day's total. **End day** opens a preview —
+  the day's arc unfolds, nothing is closed yet; **Close day** ends the day and
+  sends the report, **Still working** goes back. Starting again on the same
+  calendar date continues that day.
+- **Unclosed days are asked about, not closed silently.** If a day is still
+  open and paused when you come back on a later date (paused 6h+), the app asks
+  first: close it and send the report, or continue it. A closed paused day ends
+  at its last block, not at the moment it was closed. A focus day open for >24h
+  with nothing to ask about still auto-closes as a safety net.
 - **Streak** = consecutive focus days with at least one completed session.
 - **History** screen: a focus-hours heatmap plus current streak, longest streak,
   and lifetime total.
@@ -44,7 +52,8 @@ or behind any static host; the backend serves the API on `:4000`).
 2. Add the bot to your channel as an admin; get the channel ID (`@name` or `-100…`).
 3. In the app: **Settings → Bot token + Channel ID → Save**.
 4. **Send report now** to verify. After that, reports are **manual**: tapping
-   **End day** (or **Send report now**) delivers the current focus day's report.
+   closing the day on the **End day** screen (or **Send report now**) delivers
+   the current focus day's report.
    There is no automatic scheduler.
 
 The report is **one post**: a generated image with a caption. The image shows

@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { db } from "./db.js";
-import { FOCUS_DAY_MAX_MS } from "./config.js";
+import { FOCUS_DAY_MAX_MS, UNCLOSED_PAUSE_MS } from "./config.js";
 import {
   getUser,
   currentFocusDate,
@@ -8,7 +8,7 @@ import {
   closeFocusDay,
   type User,
 } from "./users.js";
-import { shiftDate, clockLabel } from "./time.js";
+import { shiftDate, clockLabel, localDate } from "./time.js";
 
 export interface SessionRow {
   id: number;
@@ -33,7 +33,7 @@ export interface SpanRow {
 
 // ---- session_spans: one row per contiguous run of focus -------------------
 //
-// A span opens on start/resume and closes on pause/stop. `accumulated_ms` on
+// A span opens on start/resume and closes on pause or when the day ends. `accumulated_ms` on
 // `sessions` stays the authoritative cache; spans are additive detail that
 // preserves the pause structure the Day Shape arc needs. Streak/history are
 // untouched — they remain session/accumulated_ms based.
@@ -106,9 +106,20 @@ export function getSession(userId: number, id: number): SessionRow | undefined {
     .get(id, userId) as SessionRow | undefined;
 }
 
+/** When the session's most recent span ended, or null if it has no closed span. */
+function lastSpanEnd(sessionId: number): number | null {
+  const row = db
+    .prepare(`SELECT MAX(ended_at) AS ts FROM session_spans WHERE session_id = ?`)
+    .get(sessionId) as { ts: number | null };
+  return row.ts;
+}
+
 /**
- * If the user's open focus day is older than the safety window, close it so a
- * fresh focus day opens. No report is sent (reports are manual).
+ * Safety net: if the user's open focus day is older than the safety window,
+ * close it so a fresh focus day opens. A session still hanging on that day is
+ * finished too, by the same rule as any stop — a paused one ends where its last
+ * span did. No report is sent. A paused day normally never gets here from the
+ * app: `/bootstrap` asks about it first (see `unclosedDay`).
  */
 export function maybeAutoCloseFocusDay(u: User, now: number = Date.now()): void {
   if (
@@ -116,8 +127,40 @@ export function maybeAutoCloseFocusDay(u: User, now: number = Date.now()): void 
     u.open_focus_opened_ts != null &&
     now - u.open_focus_opened_ts > FOCUS_DAY_MAX_MS
   ) {
+    const hanging = getActiveSession(u.id);
+    if (hanging) stopSession(u.id, hanging.id, now);
     closeFocusDay(u.id);
   }
+}
+
+export interface UnclosedDay {
+  date: string; // focus-day label
+  totalMs: number;
+  lastPauseTs: number; // when the timer was last paused
+}
+
+/**
+ * A day the user walked away from without ending it: still open, its timer
+ * paused, and the calendar date has moved on. It counts once the pause is
+ * longer than UNCLOSED_PAUSE_MS — or the day has outlived the safety window,
+ * so a paused day is asked about rather than closed behind the user's back.
+ */
+export function unclosedDay(u: User, now: number = Date.now()): UnclosedDay | null {
+  if (!u.open_focus_date || localDate(u.timezone, now) === u.open_focus_date) return null;
+  const active = getActiveSession(u.id);
+  if (!active || active.state !== "paused") return null;
+
+  const lastPauseTs = lastSpanEnd(active.id) ?? active.start_ts;
+  const pausedLong = now - lastPauseTs > UNCLOSED_PAUSE_MS;
+  const outlived =
+    u.open_focus_opened_ts != null && now - u.open_focus_opened_ts > FOCUS_DAY_MAX_MS;
+  if (!pausedLong && !outlived) return null;
+
+  const totalMs = sessionsForDate(u.id, u.open_focus_date).reduce(
+    (sum, s) => sum + elapsedMs(s, now),
+    0
+  );
+  return { date: u.open_focus_date, totalMs, lastPauseTs };
 }
 
 /** Start a new session. Closes any stale active session first. */
@@ -170,17 +213,21 @@ export function resumeSession(userId: number, id: number, now: number = Date.now
   return getSession(userId, id);
 }
 
+/**
+ * Finish a session — on End day, or when a stale day is closed. A running
+ * session ends now. A paused one ended when its last span did: the moment
+ * someone got round to closing it says nothing about the work.
+ */
 export function stopSession(userId: number, id: number, now: number = Date.now()): SessionRow | undefined {
   const s = getSession(userId, id);
   if (!s || s.state === "done") return s;
-  const acc =
-    s.state === "running" && s.last_resumed_at != null
-      ? s.accumulated_ms + (now - s.last_resumed_at)
-      : s.accumulated_ms;
+  const running = s.state === "running" && s.last_resumed_at != null;
+  const acc = running ? s.accumulated_ms + (now - s.last_resumed_at!) : s.accumulated_ms;
+  const endTs = running ? now : (lastSpanEnd(id) ?? now);
   db.transaction(() => {
     db.prepare(
       `UPDATE sessions SET accumulated_ms = ?, last_resumed_at = NULL, end_ts = ?, state = 'done' WHERE id = ?`
-    ).run(acc, now, id);
+    ).run(acc, endTs, id);
     closeOpenSpan(id, now);
   })();
   assertSpanInvariant(id);
@@ -197,7 +244,7 @@ export type EditResult =
 
 /**
  * Hand-fix a completed session (bounds and/or focused time). Only `done`
- * sessions are editable — an active one must be stopped first. `local_date` is
+ * sessions are editable — an active one belongs to a day that must be ended first. `local_date` is
  * left untouched: this fixes a session within its focus day, not moves it
  * between days. Spans are replaced with a single approximate span carrying the
  * new active time, since a hand-edited session is no longer measured.
@@ -285,6 +332,8 @@ export function sessionsForDate(userId: number, date: string): SessionRow[] {
 
 export interface DaySummary {
   date: string;
+  /** True while this is the user's open focus day (not yet ended). */
+  open: boolean;
   sessions: SessionView[];
   totalMs: number;
   streak: number;
@@ -296,6 +345,7 @@ export function daySummary(u: User, date?: string, now: number = Date.now()): Da
   const totalMs = rows.reduce((sum, s) => sum + elapsedMs(s, now), 0);
   return {
     date: d,
+    open: u.open_focus_date === d,
     sessions: rows.map((s) => toView(s, u.timezone, now)),
     totalMs,
     streak: computeStreak(u, now),

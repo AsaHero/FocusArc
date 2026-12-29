@@ -30,4 +30,11 @@ export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 /** A focus day left open this long is auto-closed on the next start/bootstrap. */
 export const FOCUS_DAY_MAX_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * An open day whose timer has been paused this long, with the calendar date
+ * already changed, is "unclosed": the app asks what to do with it on entry
+ * instead of carrying on or closing it silently.
+ */
+export const UNCLOSED_PAUSE_MS = 6 * 60 * 60 * 1000;
+
 export const APP_NAME = "FocusArc";

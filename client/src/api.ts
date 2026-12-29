@@ -23,6 +23,8 @@ export interface SessionPatch {
 
 export interface DaySummary {
   date: string;
+  /** True while this is the open focus day (not yet ended). */
+  open: boolean;
   sessions: SessionView[];
   totalMs: number;
   streak: number;
@@ -71,10 +73,18 @@ export interface ActiveSession {
   startTs: number;
 }
 
+/** A day left open and paused overnight; `today` in the same bootstrap is that day. */
+export interface UnclosedDay {
+  date: string;
+  totalMs: number;
+  lastPauseTs: number;
+}
+
 export interface Bootstrap {
   settings: PublicSettings;
   today: DaySummary;
   active: ActiveSession | null;
+  unclosedDay: UnclosedDay | null;
   greeting: { due: boolean; text: string; name: string; date: string };
 }
 
@@ -239,12 +249,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ id }),
     }),
-  stop: (id: number) =>
-    req<{ session: { id: number; durationMs: number }; today: DaySummary }>("/sessions/stop", {
-      method: "POST",
-      body: JSON.stringify({ id }),
-    }),
-
   editSession: (id: number, patch: SessionPatch) =>
     req<{ day: DayDetail }>(`/sessions/${id}`, {
       method: "PATCH",
@@ -257,10 +261,14 @@ export const api = {
   history: () => req<{ history: History }>("/history"),
   day: (date: string) => req<{ day: DayDetail }>(`/day/${date}`),
 
+  /** Close the focus day. `day` is the closed day, `today` what the timer shows next. */
   endDay: () =>
-    req<{ today: DaySummary; reportSent: boolean; reportError?: string }>("/day/end", {
-      method: "POST",
-    }),
+    req<{ day: DaySummary; today: DaySummary; reportSent: boolean; reportError?: string }>(
+      "/day/end",
+      { method: "POST" }
+    ),
+  /** Keep working in an unclosed day (answer to the question on entry). */
+  continueDay: () => req<{ ok: true }>("/day/continue", { method: "POST" }),
   sendReport: () => req<{ ok: true }>("/report/send", { method: "POST" }),
 
   changePassword: (current: string, next: string) =>

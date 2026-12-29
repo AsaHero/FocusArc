@@ -1,0 +1,78 @@
+.dayend-screen {
+  justify-content: center;
+  overflow-y: auto;
+}
+
+.dayend-stack {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+/* The arc gives way on short windows so the buttons never leave the screen. */
+.dayend-stack .dayarc {
+  --arc-max: min(540px, 62vh);
+}
+
+.dayend-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.dayend-title {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.dayend-sub {
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.dayend-sub .mono {
+  color: var(--text);
+}
+
+.dayend-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.dayend-status {
+  max-width: 420px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--muted);
+}
+
+.dayend-actions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.dayend-stack > .row {
+  margin-top: 8px;
+}
+
+@media (max-width: 520px) {
+  .dayend-actions {
+    flex-direction: column-reverse;
+    width: 100%;
+  }
+  .dayend-actions .btn {
+    width: 100%;
+  }
+}

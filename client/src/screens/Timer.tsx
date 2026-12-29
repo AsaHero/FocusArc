@@ -3,8 +3,8 @@ import { FlipClock } from "../components/FlipClock";
 import { PulseLine } from "../components/PulseLine";
 import { Button } from "../components/Button";
 import { Logo } from "../components/Logo";
-import { useStore, liveElapsed } from "../store";
-import { hms, humanDuration } from "../format";
+import { useStore, liveTodayMs } from "../store";
+import { hms } from "../format";
 import { randomQuote } from "../quotes";
 import { toggleFullscreen, useIsFullscreen } from "../fullscreen";
 import "./Timer.css";
@@ -33,9 +33,9 @@ const PauseIcon = () => (
     <line x1="16" y1="5" x2="16" y2="19" />
   </svg>
 );
-const StopIcon = () => (
+const EndDayIcon = () => (
   <svg {...ICON} aria-hidden>
-    <rect x="6" y="6" width="12" height="12" rx="2" />
+    <path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a6.6 6.6 0 0 0 9.7 9.7z" />
   </svg>
 );
 const EnterFsIcon = () => (
@@ -52,12 +52,15 @@ const ExitFsIcon = () => (
 const Kbd = ({ children }: { children: ReactNode }) => <kbd className="kbd">{children}</kbd>;
 
 export function Timer() {
-  const { active, today, anchorAt, start, pause, resume, stop, endDay, setPhase } = useStore();
+  const { active, today, anchorAt, start, pause, resume, openDayEnd, setPhase } = useStore();
   const running = active?.state === "running";
   const now = useNow(running);
   const fullscreen = useIsFullscreen();
   const streak = today?.streak ?? 0;
-  const canEndDay = (today?.sessions?.length ?? 0) > 0 || !!active;
+  // Work already finished today: the day was closed (or, in old data, a session
+  // was stopped), and Start returns to it rather than beginning from zero.
+  const workedToday = (today?.sessions ?? []).some((x) => x.state === "done" && x.durationMs > 0);
+  const canEndDay = !!active || (!!today?.open && workedToday);
 
   // Motivational line: a fresh quote each time the clock is started, and an
   // automatic rotation once an hour otherwise.
@@ -77,14 +80,9 @@ export function Timer() {
     startedRef.current = running;
   }, [active]);
 
-  const elapsed = active ? liveElapsed({ active, anchorAt }, now) : 0;
-  const { h, m, s } = hms(elapsed);
-
-  // Completed sessions are fixed; the active one ticks live.
-  const doneMs = (today?.sessions ?? [])
-    .filter((x) => x.state === "done")
-    .reduce((sum, x) => sum + x.durationMs, 0);
-  const todayMs = doneMs + (active ? elapsed : 0);
+  // The clock shows the day, not the stretch since the last pause: it never
+  // drops back to zero after a pause or a return to the day.
+  const { h, m, s } = hms(liveTodayMs({ active, anchorAt, today }, now));
 
   const lineState = active ? (running ? "running" : "paused") : "stopped";
 
@@ -121,53 +119,37 @@ export function Timer() {
       </div>
 
       <div className="timer-today">
-        Today · <span className="accent">{humanDuration(todayMs)}</span>
-        {streak > 0 && <span className="muted"> · 🔥 {streak}d</span>}
+        {streak > 0 && <span className="muted">🔥 {streak}d</span>}
       </div>
 
       <div className="timer-controls">
         {!active ? (
           <Button variant="solid" onClick={() => void start()}>
-            <PlayIcon /> Start
+            <PlayIcon /> {workedToday ? "Continue day" : "Start"}
+          </Button>
+        ) : running ? (
+          <Button variant="ghost" onClick={() => void pause()}>
+            <PauseIcon /> Pause
           </Button>
         ) : (
-          <>
-            {running ? (
-              <Button variant="ghost" onClick={() => void pause()}>
-                <PauseIcon /> Pause
-              </Button>
-            ) : (
-              <Button variant="solid" onClick={() => void resume()}>
-                <PlayIcon /> Resume
-              </Button>
-            )}
-            <Button variant="ghost" onClick={() => void stop()}>
-              <StopIcon /> Stop
-            </Button>
-          </>
+          <Button variant="solid" onClick={() => void resume()}>
+            <PlayIcon /> Resume
+          </Button>
+        )}
+        {canEndDay && (
+          <Button variant="ghost" onClick={openDayEnd}>
+            <EndDayIcon /> End day
+          </Button>
         )}
       </div>
 
       <div className="timer-hints">
-        {!active ? (
-          <span><Kbd>Space</Kbd> start</span>
-        ) : (
-          <>
-            <span><Kbd>Space</Kbd> {running ? "pause" : "resume"}</span>
-            <span><Kbd>S</Kbd> stop</span>
-          </>
-        )}
+        <span>
+          <Kbd>Space</Kbd>{" "}
+          {!active ? (workedToday ? "continue" : "start") : running ? "pause" : "resume"}
+        </span>
         <span><Kbd>F</Kbd> fullscreen</span>
       </div>
-
-      {canEndDay && (
-        <button className="timer-endday" onClick={() => void endDay()}>
-          End day{" "}
-          <span className="muted">
-            — wrap up{useStore.getState().settings?.telegramConfigured ? " & send report" : ""}
-          </span>
-        </button>
-      )}
     </div>
   );
 }

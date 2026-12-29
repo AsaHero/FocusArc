@@ -10,6 +10,7 @@ import {
   markGreetingSeen,
   currentFocusDate,
   closeFocusDay,
+  extendFocusDay,
 } from "./users.js";
 import {
   signAccessToken,
@@ -37,6 +38,7 @@ import {
   history,
   elapsedMs,
   maybeAutoCloseFocusDay,
+  unclosedDay,
   type SessionRow,
 } from "./sessions.js";
 import { sendReport } from "./report/telegram.js";
@@ -155,15 +157,22 @@ router.get("/auth/me", (req: AuthedRequest, res) => {
 
 /** One call that powers the initial client render. */
 router.get("/bootstrap", (req: AuthedRequest, res) => {
-  // Close a stale (>24h) focus day on open, not just on the next Start.
-  maybeAutoCloseFocusDay(getUser(req.userId!)!);
-  const u = getUser(req.userId!)!;
+  let u = getUser(req.userId!)!;
+  // A day left paused overnight is the user's to settle: report it and wait
+  // for an answer (/day/end or /day/continue). Only when there is nothing to
+  // ask does the >24h safety net close a stale focus day on open.
+  const unclosed = unclosedDay(u);
+  if (!unclosed) {
+    maybeAutoCloseFocusDay(u);
+    u = getUser(req.userId!)!;
+  }
   const focus = currentFocusDate(u);
   const greetingDue = u.onboarded === 1 && u.last_greeting_date !== focus;
   res.json({
     settings: publicUser(u),
     today: daySummary(u, focus),
     active: activePayload(u.id),
+    unclosedDay: unclosed,
     greeting: {
       due: greetingDue,
       text: greetingFor(u.timezone),
@@ -205,16 +214,6 @@ router.post("/sessions/resume", (req: AuthedRequest, res) => {
   broadcastState(req.userId!);
 });
 
-router.post("/sessions/stop", (req: AuthedRequest, res) => {
-  const s = stopSession(req.userId!, Number(req.body?.id));
-  if (!s) return res.status(404).json({ error: "Session not found" });
-  res.json({
-    session: { id: s.id, durationMs: elapsedMs(s) },
-    today: daySummary(getUser(req.userId!)!),
-  });
-  broadcastState(req.userId!);
-});
-
 /** Hand-fix a completed session from the Day page. */
 router.patch("/sessions/:id", (req: AuthedRequest, res) => {
   const id = Number(req.params.id);
@@ -231,7 +230,7 @@ router.patch("/sessions/:id", (req: AuthedRequest, res) => {
       r.error === "not_found"
         ? "Session not found"
         : r.error === "not_done"
-          ? "Stop the session before editing it"
+          ? "End the day before editing this session"
           : "Invalid session times";
     return res.status(status).json({ error });
   }
@@ -245,7 +244,7 @@ router.delete("/sessions/:id", (req: AuthedRequest, res) => {
   const s = getSession(req.userId!, id);
   if (!s) return res.status(404).json({ error: "Session not found" });
   if (s.state !== "done") {
-    return res.status(409).json({ error: "Stop the session before deleting it" });
+    return res.status(409).json({ error: "End the day before deleting this session" });
   }
   const date = s.local_date;
   deleteSession(req.userId!, id);
@@ -281,8 +280,10 @@ router.post("/report/send", async (req: AuthedRequest, res) => {
 });
 
 /**
- * End the focus day: stop any active session, send the report (best-effort if
- * Telegram is configured), then close the focus day so the streak locks in.
+ * End the focus day: finish the active session, send the report (best-effort
+ * if Telegram is configured), then close the focus day so the streak locks in.
+ * `day` is the day that was just closed; `today` is what the timer shows next —
+ * the same day while the calendar date still matches, otherwise a fresh one.
  */
 router.post("/day/end", async (req: AuthedRequest, res) => {
   const userId = req.userId!;
@@ -291,7 +292,6 @@ router.post("/day/end", async (req: AuthedRequest, res) => {
 
   const u = getUser(userId)!;
   const focus = currentFocusDate(u);
-  const summary = daySummary(u, focus);
 
   let reportSent = false;
   let reportError: string | undefined;
@@ -305,8 +305,24 @@ router.post("/day/end", async (req: AuthedRequest, res) => {
   }
 
   closeFocusDay(userId);
-  res.json({ today: summary, reportSent, reportError });
+  const closed = getUser(userId)!;
+  res.json({
+    day: daySummary(closed, focus),
+    today: daySummary(closed),
+    reportSent,
+    reportError,
+  });
   broadcastState(userId);
+});
+
+/**
+ * Answer to the unclosed-day question: keep working in that day. Nothing about
+ * the day changes; its safety window restarts so it is not auto-closed the
+ * moment the timer resumes.
+ */
+router.post("/day/continue", (req: AuthedRequest, res) => {
+  extendFocusDay(req.userId!);
+  res.json({ ok: true });
 });
 
 // ---- account ---

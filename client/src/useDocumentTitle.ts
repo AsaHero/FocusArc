@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
-import { useStore, liveElapsed } from "./store";
+import { useStore, liveTodayMs } from "./store";
 import { hmsClock } from "./format";
 
 const BASE_TITLE = "FocusArc";
 
 /**
- * Reflect the active session's live elapsed time in the browser tab title
+ * Reflect the day's live total — the same number the clock shows — in the browser tab title
  * (`FocusArc — HH:MM:SS`), globally — regardless of which screen is showing.
- * Ticks once a second only while running; resets to the base title otherwise.
+ * Ticks once a second only while running; shows the base title when no day is in progress.
  */
 export function useDocumentTitle(): void {
   const active = useStore((s) => s.active);
   const anchorAt = useStore((s) => s.anchorAt);
+  const today = useStore((s) => s.today);
   const running = active?.state === "running";
   const [, force] = useState(0);
 
@@ -27,7 +28,7 @@ export function useDocumentTitle(): void {
       document.title = BASE_TITLE;
       return;
     }
-    document.title = `${BASE_TITLE} — ${hmsClock(liveElapsed({ active, anchorAt }, Date.now()))}`;
+    document.title = `${BASE_TITLE} — ${hmsClock(liveTodayMs({ active, anchorAt, today }, Date.now()))}`;
   });
 
   // Restore the base title when the app unmounts.

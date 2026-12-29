@@ -8,7 +8,7 @@ import { Splash } from "./screens/Splash";
 import { Auth } from "./screens/Auth";
 import { Greeting } from "./screens/Greeting";
 import { Timer } from "./screens/Timer";
-import { SessionEnd } from "./screens/SessionEnd";
+import { DayEnd } from "./screens/DayEnd";
 import { Settings } from "./screens/Settings";
 import { Account } from "./screens/Account";
 import { History } from "./screens/History";
@@ -23,7 +23,7 @@ const SCREENS: Record<Phase, () => JSX.Element> = {
   auth: Auth,
   greeting: Greeting,
   timer: Timer,
-  sessionEnd: SessionEnd,
+  dayEnd: DayEnd,
   settings: Settings,
   account: Account,
   history: History,
@@ -68,6 +68,15 @@ export default function App() {
         } else if (s.phase === "settings" || s.phase === "account" || s.phase === "history") {
           e.preventDefault();
           s.setPhase("timer");
+        } else if (
+          s.phase === "dayEnd" &&
+          s.dayEnd?.kind === "preview" &&
+          !s.dayEnd.closing &&
+          !s.dayEnd.result
+        ) {
+          // Esc on the end-of-day preview = "Still working".
+          e.preventDefault();
+          void s.keepWorking();
         }
         return;
       }
@@ -76,18 +85,14 @@ export default function App() {
         toggleFullscreen();
         return;
       }
-      // Session controls only make sense on the timer screen.
+      // The day's one control: Space starts (or continues) the day, then
+      // toggles pause. Only on the timer screen.
       if (s.phase !== "timer") return;
       if (e.code === "Space") {
         e.preventDefault();
         if (!s.active) void s.start();
         else if (s.active.state === "running") void s.pause();
         else void s.resume();
-      } else if (e.key === "s" || e.key === "S") {
-        if (s.active) {
-          e.preventDefault();
-          void s.stop();
-        }
       }
     };
     window.addEventListener("keydown", onKey);

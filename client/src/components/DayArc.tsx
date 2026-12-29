@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
 import { DateTime } from "luxon";
 import {
   ANCHOR_HOUR,
@@ -18,8 +18,13 @@ import "./DayArc.css";
  *  - raised: every block stands at the height of its duration; blocks rise once
  *            on mount, then the longest lights up. Hover / tap / keyboard focus
  *            shows one block's time in the centre. (Day page)
+ *  - reveal: starts as the flat arc of the timer, then the day unfolds block by
+ *            block in day order; the longest lights up last with its duration
+ *            beside it — the picture that goes to Telegram. Plays once, never
+ *            longer than REVEAL_MAX_MS, and does not react to the pointer.
+ *            (End of day)
  */
-export type DayArcMode = "raised";
+export type DayArcMode = "raised" | "reveal";
 
 interface Props {
   spans: SpanView[];
@@ -28,6 +33,11 @@ interface Props {
   /** Focus-day label, YYYY-MM-DD. */
   date: string;
   mode: DayArcMode;
+  /**
+   * Freeze the arc at this moment: an open block is drawn up to here and does
+   * not grow. Without it an open block follows the clock.
+   */
+  now?: number;
 }
 
 // Drawing box. Block thickness comes from the shared ratios, so only the
@@ -41,6 +51,18 @@ const RIN = 180;
 const EASE_MS = 130; // time constant of a block's rise
 const SETTLE_MS = 420; // after the last block starts rising, until it has landed
 const RAISED_STAGGER_MS = 45;
+const REVEAL_DELAY_MS = 300; // the flat arc is shown for a beat first
+const REVEAL_STAGGER_MS = 110;
+const LABEL_FADE_MS = 250; // the longest block's label fading in closes the reveal
+const REVEAL_MAX_MS = 1900; // the whole reveal, however many blocks — under two seconds
+const LABEL_GAP = 16; // longest block's duration label, outside its outer edge
+
+/** Step between blocks in a reveal: 110 ms, or less when the day has many. */
+function revealStagger(count: number): number {
+  if (count < 2) return 0;
+  const room = REVEAL_MAX_MS - REVEAL_DELAY_MS - SETTLE_MS - LABEL_FADE_MS;
+  return Math.min(REVEAL_STAGGER_MS, room / (count - 1));
+}
 
 const polar = (r: number, a: number) => [CX + r * Math.cos(a), CY + r * Math.sin(a)] as const;
 
@@ -148,10 +170,12 @@ function useEntranceDone(count: number, entrance: Entrance, reduce: boolean): bo
   return done;
 }
 
-export function DayArc({ spans, tz, date, mode }: Props) {
+export function DayArc({ spans, tz, date, mode, now: frozenNow }: Props) {
   const reduce = usePrefersReducedMotion();
+  const interactive = mode === "raised";
   const hasOpen = spans.some((s) => s.endTs == null);
-  const now = useNow(hasOpen, 30_000);
+  const clockNow = useNow(hasOpen && frozenNow == null, 30_000);
+  const now = frozenNow ?? clockNow;
 
   const layout = useMemo(() => {
     const anchor = DateTime.fromISO(date, { zone: tz })
@@ -161,7 +185,10 @@ export function DayArc({ spans, tz, date, mode }: Props) {
   }, [spans, tz, date, now]);
   const { blocks } = layout;
 
-  const entrance: Entrance = { delay: 0, stagger: RAISED_STAGGER_MS };
+  const entrance: Entrance =
+    mode === "reveal"
+      ? { delay: REVEAL_DELAY_MS, stagger: revealStagger(blocks.length) }
+      : { delay: 0, stagger: RAISED_STAGGER_MS };
   const targets = useMemo(() => blocks.map(() => 1), [blocks]);
   const raise = useRaise(targets, entrance, reduce);
   const entranceDone = useEntranceDone(blocks.length, entrance, reduce);
@@ -175,7 +202,7 @@ export function DayArc({ spans, tz, date, mode }: Props) {
     document.addEventListener("click", clear);
     return () => document.removeEventListener("click", clear);
   }, [picked]);
-  const activeIdx = hover ?? picked;
+  const activeIdx = interactive ? (hover ?? picked) : null;
   const active: ArcBlock | null =
     activeIdx != null && activeIdx < blocks.length ? blocks[activeIdx] : null;
 
@@ -186,6 +213,23 @@ export function DayArc({ spans, tz, date, mode }: Props) {
   const trackR = RIN + base / 2;
   const [tx0, ty0] = polar(trackR, arcAngle(0));
   const [tx1, ty1] = polar(trackR, arcAngle(1));
+
+  // In a reveal the longest block gets its duration written beside it, placed
+  // as on the report image: outside the block, anchored away from the arc.
+  const top = mode === "reveal" && entranceDone && layout.longest >= 0 ? blocks[layout.longest] : null;
+  let topLabel: { x: number; y: number; anchor: "start" | "middle" | "end"; text: string } | null =
+    null;
+  if (top) {
+    const mid = (arcAngle(top.from) + arcAngle(top.to)) / 2;
+    const [x, y] = polar(RIN + blockThickness(top.height, RIN) + LABEL_GAP, mid);
+    const cos = Math.cos(mid);
+    topLabel = {
+      x,
+      y,
+      anchor: cos < -0.35 ? "end" : cos > 0.35 ? "start" : "middle",
+      text: durationLabel(top.durMs),
+    };
+  }
 
   const num = active ? durationLabel(active.durMs) : totalLabel(layout.totalMs);
   const sub = active ? `${range(active)}${active.approx ? " · estimated" : ""}` : "focused";
@@ -226,6 +270,7 @@ export function DayArc({ spans, tz, date, mode }: Props) {
           const lit = active ? i === activeIdx : entranceDone && b.longest;
           const cls = [
             "dayarc-block",
+            interactive ? "is-interactive" : "",
             lit ? "is-lit" : "",
             active && i !== activeIdx ? "is-dim" : "",
             b.approx ? "is-approx" : "",
@@ -242,20 +287,35 @@ export function DayArc({ spans, tz, date, mode }: Props) {
                 RIN,
                 RIN + blockThickness(b.height, RIN, raise[i])
               )}
-              tabIndex={0}
-              role="img"
-              aria-label={`${range(b)}, ${durationLabel(b.durMs)}${b.approx ? ", estimated" : ""}`}
-              onPointerEnter={() => setHover(i)}
-              onPointerLeave={() => setHover((h) => (h === i ? null : h))}
-              onFocus={() => setPicked(i)}
-              onBlur={() => setPicked((p) => (p === i ? null : p))}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPicked(i);
-              }}
+              {...(interactive
+                ? {
+                    tabIndex: 0,
+                    role: "img",
+                    "aria-label": `${range(b)}, ${durationLabel(b.durMs)}${b.approx ? ", estimated" : ""}`,
+                    onPointerEnter: () => setHover(i),
+                    onPointerLeave: () => setHover((h) => (h === i ? null : h)),
+                    onFocus: () => setPicked(i),
+                    onBlur: () => setPicked((p) => (p === i ? null : p)),
+                    onClick: (e: MouseEvent) => {
+                      e.stopPropagation();
+                      setPicked(i);
+                    },
+                  }
+                : { "aria-hidden": true })}
             />
           );
         })}
+
+        {topLabel && (
+          <text
+            className="dayarc-toplabel"
+            x={topLabel.x}
+            y={topLabel.y}
+            textAnchor={topLabel.anchor}
+          >
+            {topLabel.text}
+          </text>
+        )}
 
         <text
           className="dayarc-num"

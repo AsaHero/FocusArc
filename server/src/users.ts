@@ -100,6 +100,16 @@ export function openFocusDay(u: User, now: number = Date.now()): string {
   return label;
 }
 
+/**
+ * Restart the safety window of the open focus day — the user was asked about
+ * an unclosed day and chose to keep working in it.
+ */
+export function extendFocusDay(id: number, now: number = Date.now()): void {
+  db.prepare(
+    `UPDATE users SET open_focus_opened_ts = ? WHERE id = ? AND open_focus_date <> ''`
+  ).run(now, id);
+}
+
 /** Clear the open focus day (after End day or a safety auto-close). */
 export function closeFocusDay(id: number): void {
   db.prepare(
