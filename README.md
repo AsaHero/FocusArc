@@ -47,8 +47,18 @@ or behind any static host; the backend serves the API on `:4000`).
    **End day** (or **Send report now**) delivers the current focus day's report.
    There is no automatic scheduler.
 
-The report is two parts: a generated dashboard **image** (total hours, a 24-hour
-session timeline, streak) and a **text** summary.
+The report is **one post**: a generated image with a caption. The image shows
+the day as an arc from 06:00 to 06:00 — every focus block in its place, taller
+the longer it ran (full height at 3 hours), the longest one lit and labelled,
+total hours in the centre, start–finish, block count and streak below. The
+caption repeats the facts as text and adds tags (`#dec2026 #sunday #10h`).
+
+To eyeball reports against a DB without sending anything:
+
+```bash
+cd server
+DB_PATH=../.backup/focusarc-latest.db npx tsx src/scripts/render-report.ts <user> <out-dir> 2026-12-27 2026-12-17
+```
 
 ## Configuration (env, server)
 

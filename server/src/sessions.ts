@@ -304,8 +304,8 @@ export function daySummary(u: User, date?: string, now: number = Date.now()): Da
 
 // ---- day detail (the Day page) ---------------------------------------------
 
-/** A span flattened for stat math — open spans clamped to `now`. */
-interface DaySpan {
+/** A span flattened for stat math and drawing — open spans clamped to `now`. */
+export interface DaySpan {
   startTs: number;
   endTs: number;
   approx: boolean;
@@ -340,7 +340,7 @@ export interface DayDetail {
 }
 
 /** All spans touching a focus-day label, oldest first; open spans clamped to now. */
-function daySpans(userId: number, date: string, now: number): DaySpan[] {
+export function daySpans(userId: number, date: string, now: number = Date.now()): DaySpan[] {
   const rows = db
     .prepare(
       `SELECT sp.started_at AS startTs, sp.ended_at AS endTs, sp.approx AS approx
@@ -357,7 +357,7 @@ function daySpans(userId: number, date: string, now: number): DaySpan[] {
   }));
 }
 
-function computeDayStats(spans: DaySpan[], sessionCount: number): DayStats {
+export function computeDayStats(spans: DaySpan[], sessionCount: number): DayStats {
   const empty: DayStats = {
     focusedMs: 0,
     spanMs: 0,

@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { ANCHOR_HOUR } from "./shape/arc.js";
 
 /** Current local date (YYYY-MM-DD) in the given timezone. */
 export function localDate(tz: string, at: number = Date.now()): string {
@@ -23,6 +24,16 @@ export function prettyDate(date: string): string {
 /** Local clock label "HH:mm" for an epoch-ms timestamp in a timezone. */
 export function clockLabel(ts: number, tz: string): string {
   return DateTime.fromMillis(ts).setZone(tz).toFormat("HH:mm");
+}
+
+/**
+ * Epoch ms of the day arc's anchor — 06:00 local on a focus-day label. The
+ * shared geometry (`shape/arc.ts`) lays the day's 24h window out from here.
+ */
+export function dayAnchor(date: string, tz: string): number {
+  return DateTime.fromISO(date, { zone: tz })
+    .set({ hour: ANCHOR_HOUR, minute: 0, second: 0, millisecond: 0 })
+    .toMillis();
 }
 
 /** Time-of-day greeting for the given timezone. */

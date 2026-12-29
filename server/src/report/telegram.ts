@@ -1,39 +1,64 @@
+import { DateTime } from "luxon";
 import { getUser, currentFocusDate } from "../users.js";
-import { daySummary, sessionsForDate, type DaySummary } from "../sessions.js";
-import { renderReportImage } from "./render.js";
-import { prettyDate } from "../time.js";
+import { daySpans, computeStreak } from "../sessions.js";
+import { durationLabel, layoutDay, HOUR_MS, type ArcLayout } from "../shape/arc.js";
+import { dayAnchor } from "../time.js";
+import { renderReportImage, factsLine, shortDate } from "./render.js";
 
-function fmtDuration(ms: number): string {
-  const totalMin = Math.round(ms / 60000);
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  if (h === 0) return `${m}m`;
-  return `${h}h ${m}m`;
+export interface DayReport {
+  image: Buffer;
+  caption: string;
 }
 
-/** PART 2 — the text summary message. */
-export function buildReportText(summary: DaySummary): string {
-  const lines: string[] = [];
-  lines.push(`📅 ${prettyDate(summary.date)}`);
-  lines.push("");
-  lines.push(`⏱ Total: ${fmtDuration(summary.totalMs)}`);
-  lines.push(`🔥 Streak: ${summary.streak} day${summary.streak === 1 ? "" : "s"}`);
-  lines.push("");
-  lines.push("Sessions:");
-  for (const s of summary.sessions) {
-    const end = s.end ?? "…";
-    lines.push(`  ${s.start} – ${end} · ${fmtDuration(s.durationMs)}`);
-  }
+/**
+ * The post's caption — the day's facts as text, so they can be searched,
+ * copied and survive a channel export:
+ *
+ *   Sun, Dec 27 · 10h 0m · 🔥 9
+ *   09:18 – 00:17 · 9 blocks · longest 2h 7m
+ *   #dec2026 #sunday #10h
+ *
+ * The first line is what a notification shows. Tags: month, weekday, and the
+ * number of whole hours focused.
+ */
+export function buildCaption(date: string, tz: string, layout: ArcLayout, streak: number): string {
+  const day = DateTime.fromISO(date).setLocale("en");
+  const head = [shortDate(date), durationLabel(layout.totalMs)];
+  if (streak > 0) head.push(`🔥 ${streak}`);
+
+  const lines = [head.join(" · ")];
+  const facts = factsLine(layout, tz);
+  if (facts) lines.push(`${facts} · longest ${durationLabel(layout.longestMs)}`);
+  lines.push(
+    [
+      `#${day.toFormat("LLLyyyy").toLowerCase()}`,
+      `#${day.toFormat("cccc").toLowerCase()}`,
+      `#${Math.floor(layout.totalMs / HOUR_MS)}h`,
+    ].join(" ")
+  );
   return lines.join("\n");
 }
 
-async function tg(token: string, method: string, body: FormData | object) {
+/** Build a user's report for a focus day: the arc image and its caption. */
+export async function buildReport(
+  userId: number,
+  date?: string,
+  now: number = Date.now()
+): Promise<DayReport> {
+  const u = getUser(userId);
+  if (!u) throw new Error("User not found");
+  const d = date ?? currentFocusDate(u, now);
+  const layout = layoutDay(daySpans(u.id, d, now), dayAnchor(d, u.timezone), now);
+  const streak = computeStreak(u, now);
+  return {
+    image: await renderReportImage({ date: d, tz: u.timezone, layout, streak }),
+    caption: buildCaption(d, u.timezone, layout, streak),
+  };
+}
+
+async function tg(token: string, method: string, body: FormData) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
-  const init: RequestInit =
-    body instanceof FormData
-      ? { method: "POST", body }
-      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const res = await fetch(url, init);
+  const res = await fetch(url, { method: "POST", body });
   const json = (await res.json()) as { ok: boolean; description?: string };
   if (!json.ok) {
     throw new Error(`Telegram ${method} failed: ${json.description ?? res.statusText}`);
@@ -42,8 +67,8 @@ async function tg(token: string, method: string, body: FormData | object) {
 }
 
 /**
- * Render and send a user's daily report (image + text) to their channel.
- * Throws if Telegram is not configured or the API rejects the request.
+ * Send a user's daily report to their channel as one post: the arc image with
+ * the caption. Throws if Telegram is not configured or the API rejects it.
  */
 export async function sendReport(userId: number, date?: string): Promise<void> {
   const u = getUser(userId);
@@ -52,24 +77,15 @@ export async function sendReport(userId: number, date?: string): Promise<void> {
     throw new Error("Telegram is not configured. Add a bot token and channel ID in Settings.");
   }
 
-  const d = date ?? currentFocusDate(u);
-  const summary = daySummary(u, d);
-  const rows = sessionsForDate(u.id, d);
-  const image = await renderReportImage(summary, u.timezone, rows);
+  const report = await buildReport(userId, date);
 
-  // PART 1 — image
   const form = new FormData();
   form.append("chat_id", u.telegram_channel_id);
   form.append(
     "photo",
-    new Blob([new Uint8Array(image)], { type: "image/png" }),
+    new Blob([new Uint8Array(report.image)], { type: "image/png" }),
     "focusarc.png"
   );
+  form.append("caption", report.caption);
   await tg(u.telegram_bot_token, "sendPhoto", form);
-
-  // PART 2 — text
-  await tg(u.telegram_bot_token, "sendMessage", {
-    chat_id: u.telegram_channel_id,
-    text: buildReportText(summary),
-  });
 }
